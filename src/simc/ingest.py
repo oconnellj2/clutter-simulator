@@ -279,6 +279,43 @@ def readConfig(argDict):
         )
         sys.exit(1)
 
+    # Fill in any missing fields
+
+    outFields = [
+        "showbadir",
+        "showfret",
+        "combinedadj",
+        "combined",
+        "combinedcolored",
+        "echomapcolored",
+        "left",
+        "right",
+        "binary",
+        "echomap",
+        "echomapadj",
+        "red",
+        "nadir",
+        "fret",
+        "echomapgeoref",
+        "exportfacetsarray",
+        "exportfacetsarrayh5",
+    ]
+
+    for field in outFields:
+        if field not in confDict["outputs"].keys():
+            confDict["outputs"][field] = False
+
+    paramFields = [
+        "dembump",
+        "deminterp",
+        "centerplane",
+        "antenna_pattern",
+    ]
+
+    for field in paramFields:
+        if field not in confDict["simParams"].keys():
+            confDict["simParams"][field] = False
+
     return confDict
 
 

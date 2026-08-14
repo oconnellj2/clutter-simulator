@@ -21,6 +21,31 @@ areoidPath = "../dem/mega_128ppd.tif"
 # areoidPath = "../dem/Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif"
 
 
+def GetNav_ghogHDF(navfile, navsys, xyzsys):
+    xformer = pyproj.Transformer.from_crs(
+        crs_from=navsys, crs_to=xyzsys
+    )
+    h5 = h5py.File(navfile, "r")
+    grps = h5.keys()
+    if "proc" in grps:
+        grp = "proc"
+    elif "restack" in grps:
+        grp = "restack"
+    else:
+        grp = "raw"
+
+    df = pd.DataFrame(h5[grp]["gps0"][:])
+    h5.close()
+    df["x"], df["y"], df["z"] = xformer.transform(
+        df["lon"].to_numpy(),
+        df["lat"].to_numpy(),
+        df["hgt"].to_numpy(),
+    )
+    df["datum"] = 0 * df["x"]
+
+    return df[["x", "y", "z", "datum"]]
+
+
 def GetNav_MARSIS(navfile, navsys, xyzsys):
     c = 299792458
     rec_t = np.dtype(
