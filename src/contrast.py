@@ -1,4 +1,8 @@
-"""Contrast curve of the original simc for the Adj images, from gray level to brightness."""
+"""The contrast curve of the adjusted images.
+
+It brightens weak echoes, by mapping the 256 gray levels to a brightness between 0 and 1. The values are
+those of simc 1.
+"""
 
 import numpy as np
 
@@ -23,4 +27,4 @@ RISING = [
     .995614, .996123, .996614, .997088, .997545, .997985, .998409, .998817, .999209, .999585, .999945,
 ]
 # fmt: on
-CURVE = np.array(RISING + [1.0] * (256 - len(RISING)))
+CONTRAST_CURVE = np.array(RISING + [1.0] * (256 - len(RISING)))

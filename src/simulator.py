@@ -1,12 +1,12 @@
-"""Simulate the echoes of one radar column.
+"""Simulate the echoes of each radar column.
 
-The terrain around the platform is split into triangular facets. Each facet returns
-an echo with the two-way travel time to its center and the relative power of
-Choudhary, Holt and Kempf (2016), doi:10.1109/LGRS.2016.2581799:
+The ground around the platform is cut into triangular facets. Each facet sends back one echo. Its time is
+that of the way to the facet and back, and its power is
 
-    power = (area * cos(incidence))^2 / range^4
+    (area * cos(incidence))^2 / range^4
 
-Only the travel times are physical. The power does not model the real surface.
+as in Choudhary, Holt and Kempf (2016), doi:10.1109/LGRS.2016.2581799. Only the times are physical. The
+power leaves out the roughness and material of the ground.
 """
 
 import math
@@ -18,9 +18,9 @@ import numpy as np
 import scipy.interpolate
 from numpy.typing import NDArray
 
-from .config import FacetGrid, Radar
-from .navigation import Navigation
-from .terrain import Terrain
+from .config import GridConfig, RadarConfig
+from .navigation import Positions
+from .terrain import TerrainWindow
 
 type Floats = NDArray[np.float64]
 type Ints = NDArray[np.int64]
@@ -29,7 +29,10 @@ type Bools = NDArray[np.bool_]
 
 @dataclass(frozen=True)
 class Track:
-    """The distinct positions of a flight, with the direction of travel at each of them."""
+    """The path of the platform, with its directions at each position.
+
+    Columns of the radar image that repeat a position share one entry here, so it is only simulated once.
+    """
 
     position: Floats  # (n, 3)
     datum: Floats  # (n,)
@@ -38,44 +41,60 @@ class Track:
     column: Ints  # which position each column of the radar image uses
 
     @classmethod
-    def build(cls, navigation: Navigation) -> Self:
-        moved = np.any(np.diff(navigation.position, axis=0) != 0, axis=1)
+    def build(cls, positions: Positions) -> Self:
+        """Work out directions from the positions of a track file.
+
+        Forward is the direction of travel, and right is level with the ground.
+        """
+        moved = np.any(np.diff(positions.xyz, axis=0) != 0, axis=1)
         last_of_run = np.append(moved, True)
-        position = navigation.position[last_of_run]
+        position = positions.xyz[last_of_run]
         forward = np.gradient(position, axis=0)
         forward /= np.linalg.norm(forward, axis=1, keepdims=True)
         right = np.cross(-position, forward)
         right /= np.linalg.norm(right, axis=1, keepdims=True)
         column = np.concatenate(([0], np.cumsum(moved)))
-        return cls(position, navigation.datum[last_of_run], forward, right, column)
+        return cls(position, positions.datum[last_of_run], forward, right, column)
 
     def __len__(self) -> int:
         return len(self.position)
 
     def piece(self, part: slice) -> Self:
-        """Some consecutive positions, with the directions of travel of the whole track."""
+        """Cut out some consecutive positions, for another process.
+
+        Directions stay those of the whole track, so cutting does not change the result.
+        """
         distinct = self.position[part]
         return type(self)(
             distinct, self.datum[part], self.forward[part], self.right[part], np.arange(len(distinct))
         )
 
-    def grid(self, i: int, along: Floats, across: Floats) -> Floats:
-        """Body-fixed points around position i, (3, along, across), at offsets in meters."""
+    def grid_around(self, i: int, along: Floats, across: Floats) -> Floats:
+        """Lay out points around position i, level with the platform.
+
+        Offsets are in meters, forward and to the right. The result is (3, along, across).
+        """
         rows = self.position[i, :, None] + self.forward[i, :, None] * along
         columns = self.right[i, :, None] * across
         return rows[:, :, None] + columns[:, None, :]
 
-    def footprint(self, grid: FacetGrid) -> Floats:
-        """Corners and edge centers of every position's grid, (3, points)."""
-        along = np.array([grid.atdist, 0, -grid.atdist])
-        across = np.array([-grid.ctdist, 0, grid.ctdist])
-        points = [self.grid(i, along, across).reshape(3, -1) for i in range(len(self))]
+    def footprint(self, grid: GridConfig) -> Floats:
+        """Outline the ground that the whole track needs.
+
+        Returns the corners and edge centers of the grid at every position, as (3, points).
+        """
+        along = np.array([grid.along_distance, 0, -grid.along_distance])
+        across = np.array([-grid.across_distance, 0, grid.across_distance])
+        points = [self.grid_around(i, along, across).reshape(3, -1) for i in range(len(self))]
         return np.concatenate(points, axis=1)
 
 
 @dataclass(frozen=True)
 class Echoes:
-    """The echoes of every usable facet around one platform position."""
+    """The echoes of all facets around one position.
+
+    Facets without terrain data are left out, so the arrays can be shorter than the grid.
+    """
 
     power: Floats
     range: Floats  # meters
@@ -89,14 +108,20 @@ class Echoes:
 
     @cached_property
     def look_angle(self) -> Floats:
-        """Degrees between the directions to the facet and to the center of the body."""
+        """Angle between the facet and straight down, seen from the platform.
+
+        In degrees. Only worked out when an output needs it.
+        """
         ray = self.platform[:, None] - self.center
         cosine = self.platform @ ray / (np.linalg.norm(self.platform) * self.range)
         return np.degrees(np.arccos(np.clip(cosine, -1, 1)))
 
     @cached_property
     def azimuth(self) -> Floats:
-        """Degrees clockwise from the direction of travel, seen from above."""
+        """Direction of the facet on the ground, clockwise from the direction of travel.
+
+        In degrees from 0 to 360, as seen from above. Only worked out when an output needs it.
+        """
         offset = self.center - self.below[:, None]
         cosine = self.forward @ offset / np.linalg.norm(offset, axis=0)
         angle = np.degrees(np.arccos(np.clip(cosine, -1, 1)))
@@ -104,37 +129,51 @@ class Echoes:
 
 
 class Simulator:
-    def __init__(self, track: Track, terrain: Terrain, radar: Radar, grid: FacetGrid) -> None:
+    """Simulates the echoes at any position of a track.
+
+    Everything that stays the same between positions is prepared once, when this is made.
+    """
+
+    def __init__(self, track: Track, terrain: TerrainWindow, radar: RadarConfig, grid: GridConfig) -> None:
         self.track, self.terrain, self.radar = track, terrain, radar
-        along = np.arange(grid.along, -grid.along - 1, -1)
-        across = np.arange(-grid.across, grid.across + 1)
-        self.along: Floats = along.astype(np.float64) * grid.atstep
-        self.across: Floats = across.astype(np.float64) * grid.ctstep
-        cells = np.broadcast_to(np.arange(2 * grid.across), (2 * grid.along, 2 * grid.across))
+        along = np.arange(grid.along_count, -grid.along_count - 1, -1)
+        across = np.arange(-grid.across_count, grid.across_count + 1)
+        self.along: Floats = along.astype(np.float64) * grid.along_step
+        self.across: Floats = across.astype(np.float64) * grid.across_step
+        cells = np.broadcast_to(
+            np.arange(2 * grid.across_count), (2 * grid.along_count, 2 * grid.across_count)
+        )
         self.cell_across = np.tile(cells.ravel(), 2)
-        self.cell_is_right = self.cell_across >= grid.across
-        self.middle = (grid.along, grid.across)
+        self.cell_is_right = self.cell_across >= grid.across_count
+        self.middle = (grid.along_count, grid.across_count)
         # A coarser grid, so that interpolation starts from about one sample for each terrain pixel.
         step = math.sqrt(2) * terrain.raster.pixel_meters
-        rows, columns = int(np.ceil(grid.atdist / step)), int(np.ceil(grid.ctdist / step))
+        rows, columns = int(np.ceil(grid.along_distance / step)), int(np.ceil(grid.across_distance / step))
         self.coarse_along: Floats = np.arange(rows, -rows - 1, -1, dtype=np.float64) * step
         self.coarse_across: Floats = np.arange(-columns, columns + 1, dtype=np.float64) * step
 
     def surface(self, i: int) -> tuple[Floats, Bools]:
-        """The ground under the grid around position i, and where it has data."""
+        """Find the ground under the facet grid at position i.
+
+        Returns the corners of the facets as (3, along, across), and which of them have terrain data.
+        """
         raster = self.terrain.raster
-        points = self.track.grid(i, self.along, self.across)
+        points = self.track.grid_around(i, self.along, self.across)
         mapped = raster.project(points)
-        if self.radar.deminterp == "cubic":
+        if self.radar.interpolation == "cubic":
             heights, valid = self._cubic(i, mapped)
         else:
             heights, valid = self.terrain.sample(mapped)
-            if self.radar.deminterp == "cells":
+            if self.radar.interpolation == "cells":
                 heights = self._between_cells(mapped, heights, valid)
         return raster.place(points, mapped, heights), valid
 
     def _cubic(self, i: int, mapped: Floats) -> tuple[Floats, Bools]:
-        coarse = self.terrain.raster.project(self.track.grid(i, self.coarse_along, self.coarse_across))
+        """Interpolate heights with a smooth surface through a coarser grid.
+
+        The coarse grid has about one point for each terrain pixel, so pixels do not show up as steps.
+        """
+        coarse = self.terrain.raster.project(self.track.grid_around(i, self.coarse_along, self.coarse_across))
         samples, usable = self.terrain.sample(coarse)
         if usable.sum() < 4:
             return np.zeros(mapped.shape[1:]), np.zeros(mapped.shape[1:], bool)
@@ -145,10 +184,10 @@ class Simulator:
         return np.where(valid, heights, 0), valid
 
     def _between_cells(self, mapped: Floats, heights: Floats, valid: Bools) -> Floats:
-        """Keep one height for each terrain pixel that a cross-track row passes, and draw lines between them.
+        """Interpolate heights with straight lines between terrain pixels.
 
-        This is how the user guide of the PDS archive describes it. Without it, facets much smaller
-        than the terrain pixels turn slopes into stairs.
+        Keeps one height for each pixel that a cross-track row passes, like the simulations in NASA's
+        archive. Without this, facets much smaller than a pixel turn slopes into stairs.
         """
         x, y = self.terrain.raster.pixels(mapped)
         pixel = np.floor(y) * self.terrain.raster.width + np.floor(x)
@@ -166,6 +205,11 @@ class Simulator:
         return smooth
 
     def echoes(self, i: int) -> Echoes:
+        """Simulate the echoes at position i.
+
+        Each cell of the grid is cut into an upper left and a lower right triangle. The echo comes from the
+        center of the triangle.
+        """
         ground, valid = self.surface(i)
         platform = self.track.position[i]
         # Each grid cell has an upper left and a lower right triangle.
@@ -203,10 +247,10 @@ class Simulator:
 
     @staticmethod
     def _dipole(power: Floats, ray: Floats, axis: Floats) -> Floats:
-        """Half-wave dipole gain with the dipole along the direction of travel.
+        """Weaken echoes like a half-wave dipole along the direction of travel.
 
-        A drone flies so low that the facets right below would outshine all others, so the
-        extreme 0.25% at both ends are clipped first, as in Aguilar et al. (2025).
+        A drone flies so low that the facets right below outshine all others. The most extreme 0.25% at both
+        ends are clipped first, as in Aguilar et al. (2025).
         """
         power = np.clip(power, *np.percentile(power, [0.25, 99.75]))
         cosine = axis @ ray
@@ -216,7 +260,10 @@ class Simulator:
         return np.where(along_axis, 0, power * gain**2)
 
     def nadir(self) -> tuple[Floats, Bools]:
-        """The ground straight below each position, (3, n), and where it has data."""
+        """Find the ground straight below every position.
+
+        Returns the points as (3, positions), and which of them have terrain data.
+        """
         points = self.track.position.T
         mapped = self.terrain.raster.project(points)
         heights, valid = self.terrain.sample(mapped)

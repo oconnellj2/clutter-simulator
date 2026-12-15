@@ -1,4 +1,4 @@
-"""Config files, exports and the command line."""
+"""Config files, exports and running simulations from files."""
 
 import dataclasses
 
@@ -12,7 +12,7 @@ from simc import cli, config
 
 @pytest.mark.parametrize("name", config.bundled())
 def test_bundled_instrument_loads(name):
-    assert config.load(name).radar.tracesamples > 0
+    assert config.load(name).radar.samples > 0
 
 
 def test_toml_and_ini_files_mean_the_same(mars, tmp_path):
@@ -57,7 +57,7 @@ def test_bad_toml_is_refused(tmp_path, text):
         ("body = mars", "body = pluto", "body must be one of"),
         ("ctStep = 30", "ctStep = 70", "ctDist must be a positive whole multiple"),
         ("dt = 3.75e-08", "dt = fast", "dt in simParams has an invalid value"),
-        ("traceSamples = 3600\n", "", "Not set: tracesamples"),
+        ("traceSamples = 3600\n", "", "Not set: traceSamples"),
         ("combined = True", "combined = maybe", "combined in outputs"),
         ("GetNav_FPBgeom", "__import__('os').abort", "navfunc must be one of"),
         ("[facetParams]", "[other]", "no facetParams section"),
@@ -82,7 +82,7 @@ def test_processes_do_not_change_the_result(mars, tmp_path):
 
 def test_facet_export_holds_the_simulated_facets(moon, tmp_path):
     """The lunar studies use this file. In the original it only holds zeros."""
-    outputs = config.Outputs(binary=True, exportfacetsarrayh5=True, exportfacetsarray=True)
+    outputs = config.OutputConfig(binary=True, facets_hdf5=True, facets_csv=True)
     output = moon.run(tmp_path, settings=dataclasses.replace(moon.settings, outputs=outputs))
     image = np.fromfile(output("combined.img"), "<f4").reshape(5500, -1)
     with h5py.File(output("out.h5")) as file:

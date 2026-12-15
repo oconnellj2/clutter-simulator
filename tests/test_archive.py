@@ -9,7 +9,7 @@ import rasterio
 from affine import Affine
 
 from simc import cli, pipeline, validation
-from simc.data import ARCHIVE_PLACEMENT
+from simc.pds import ARCHIVE_PLACEMENT
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def results(mars, tmp_path):
     terrain.write_bytes(mars.terrain.read_bytes())
     with rasterio.open(terrain, "r+") as file:
         file.transform = file.transform @ Affine.translation(*ARCHIVE_PLACEMENT)
-    radar = dataclasses.replace(mars.settings.radar, deminterp="cells")
+    radar = dataclasses.replace(mars.settings.radar, interpolation="cells")
     pipeline.run(dataclasses.replace(mars.settings, radar=radar), mars.track, terrain, tmp_path, jobs=1)
     prefix = tmp_path / mars.track.stem
 

@@ -1,4 +1,8 @@
-"""Write simulation products to files."""
+"""Write the results of a simulation to files.
+
+File names start with the name of the track file and end like those of simc 1, so scripts that read them
+still work.
+"""
 
 from pathlib import Path
 from types import TracebackType
@@ -13,9 +17,9 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from .config import BODIES, Config
-from .curve import CURVE
-from .products import GroundGrid, Products
-from .sim import Echoes, Track
+from .contrast import CONTRAST_CURVE
+from .products import EchoMapGrid, Products
+from .simulator import Echoes, Track
 
 type Floats = NDArray[np.float64]
 
@@ -25,7 +29,10 @@ NADIR_ON_COLOR = (0, 255, 0)
 
 
 def to_lonlat(config: Config, points: Floats) -> Floats:
-    """Longitude, latitude and height on the body's reference ellipsoid for body-fixed (3, n) points."""
+    """Convert Cartesian points to longitude, latitude and height.
+
+    Uses the ellipsoid of the body in degrees and meters. Missing points stay NaN.
+    """
     body = BODIES[config.radar.body]
     ellipsoid = f"+a={body.a} +b={body.b} +no_defs"
     transformer = pyproj.Transformer.from_crs(
@@ -35,26 +42,39 @@ def to_lonlat(config: Config, points: Floats) -> Floats:
 
 
 def _scaled(image: Floats) -> Floats:
-    """Stretch to 0-255."""
+    """Stretch an image to the range from 0 to 255.
+
+    An image without echoes stays black.
+    """
     top = image.max()
     return image * (255 / top) if top > 0 else image
 
 
 def _save_image(path: Path, *channels: Floats) -> None:
+    """Write a gray or color image.
+
+    Give one channel for gray, or three for red, green and blue, with values from 0 to 255.
+    """
     red, green, blue = channels if len(channels) == 3 else channels * 3
     Image.fromarray(np.dstack((red, green, blue)).astype(np.uint8)).save(path)
 
 
 def _resized(image: Floats, shape: tuple[int, int]) -> Floats:
-    """Resize with linear interpolation, blurred first where the image shrinks."""
+    """Resize an image with linear interpolation.
+
+    Blurs it first in the directions where it shrinks, so that narrow echoes are not skipped.
+    """
     factors = np.divide(image.shape, shape)
     blurred = scipy.ndimage.gaussian_filter(image, np.maximum(0, (factors - 1) / 2), mode="mirror")
     resized: Floats = scipy.ndimage.zoom(blurred, 1 / factors, order=1, mode="mirror", grid_mode=True)
     return resized.clip(image.min(), image.max())
 
 
-class Writer:
-    """Writes the files that the settings ask for."""
+class ProductWriter:
+    """Writes the images, maps and tables that the settings ask for.
+
+    Repeated positions in the track become repeated columns again here.
+    """
 
     def __init__(self, config: Config, track: Track, prefix: str) -> None:
         self.config, self.track, self.prefix = config, track, prefix
@@ -62,9 +82,17 @@ class Writer:
         self.datum = track.datum[track.column]
 
     def path(self, name: str) -> Path:
+        """Return the path of an output file.
+
+        The prefix holds the output folder and the name of the track.
+        """
         return Path(self.prefix + name)
 
-    def save(self, products: Products, ground: GroundGrid | None) -> None:
+    def save(self, products: Products, ground: EchoMapGrid | None) -> None:
+        """Write all products.
+
+        The georeferenced map is only written if there is a grid for it.
+        """
         outputs, column = self.config.outputs, self.track.column
         combined = products.combined[:, column]
         if outputs.combined or outputs.binary:
@@ -77,33 +105,41 @@ class Writer:
             _save_image(self.path("right.png"), _scaled(products.right[:, column]))
 
         first, nadir = products.first[:, column], products.nadir[:, column]
-        if outputs.fret:
+        if outputs.first_return_table:
             self._save_locations("firstReturn.csv", first)
-        if outputs.nadir:
+        if outputs.nadir_table:
             self._save_locations("nadir.csv", nadir)
-        if outputs.combinedadj or outputs.combinedcolored:
-            adjusted = CURVE[_scaled(combined).astype(np.uint8)] * 255
-            if outputs.combinedadj:
+        if outputs.combined_adjusted or outputs.combined_colored:
+            adjusted = CONTRAST_CURVE[_scaled(combined).astype(np.uint8)] * 255
+            if outputs.combined_adjusted:
                 self._save_adjusted(adjusted, first, nadir)
-            if outputs.combinedcolored:
+            if outputs.combined_colored:
                 only_sides = (combined != 0) & (products.center[:, column] == 0)
                 dimmed = np.where(only_sides, adjusted, adjusted * 0.4)
                 _save_image(self.path("combinedColored.png"), dimmed, adjusted, dimmed)
 
-        if outputs.echomap:
+        if outputs.echo_map:
             _save_image(self.path("echomap.png"), _scaled(products.echo_map[:, column]))
-        if outputs.echomapadj:
+        if outputs.echo_map_adjusted:
             self._save_square_echo_map(products)
         if ground:
             self._save_ground(products, ground)
 
     def _samples(self, points: Floats) -> Floats:
-        """Image row of the echo from each body-fixed point. NaN stays NaN."""
+        """Find the image row of an echo from each Cartesian point.
+
+        Points are (3, columns), with one for each column. Missing points give NaN.
+        """
         distance = np.linalg.norm(points.T - self.position, axis=1)
         radar = self.config.radar
-        return np.trunc((2 * distance / radar.speedlight - self.datum) / radar.dt)
+        return np.trunc((2 * distance / radar.speed_of_light - self.datum) / radar.sample_time)
 
     def _save_locations(self, name: str, points: Floats) -> None:
+        """Write a table with one point for each column.
+
+        Holds latitude, longitude, height and image row. The header says IAU 2000 for every body, as in simc
+        1.
+        """
         lon, lat, height = to_lonlat(self.config, points)
         with self.path(name).open("w") as file:
             file.write("lat,lon,elev_IAU2000,sample\n")
@@ -111,11 +147,15 @@ class Writer:
                 file.write("{:.6f},{:.6f},{:.3f},{:.0f}\n".format(*row))
 
     def _save_adjusted(self, image: Floats, first: Floats, nadir: Floats) -> None:
+        """Write the radar image with more contrast.
+
+        Draws the first return in magenta and the ground straight below in cyan, if the settings ask for it.
+        """
         colored = np.dstack((image, image, image)).astype(np.uint8)
         outputs, rows = self.config.outputs, len(image)
         for shown, points, color in (
-            (outputs.showfret, first, FIRST_RETURN),
-            (outputs.shownadir, nadir, NADIR),
+            (outputs.draw_first_return, first, FIRST_RETURN),
+            (outputs.draw_nadir, nadir, NADIR),
         ):
             if shown:
                 samples = self._samples(points)
@@ -124,11 +164,15 @@ class Writer:
         Image.fromarray(colored).save(self.path("combinedAdj.png"))
 
     def _save_square_echo_map(self, products: Products) -> None:
-        """Echo power map with pixels as tall as they are wide, and the first return drawn on it."""
+        """Write the echo map with the same scale along and across the track.
+
+        Shows which ground the echoes come from. The line of flight is in the middle, and the ground of the
+        first return is drawn on top. The colored version also marks bands of equal look angle.
+        """
         column, grid = self.track.column, self.config.grid
         echo_map = products.echo_map[:, column]
         spacing = np.linalg.norm(np.diff(self.position, axis=0), axis=1).mean()
-        squeeze = grid.ctstep / spacing
+        squeeze = grid.across_step / spacing
         shape = int(np.floor(len(echo_map) * squeeze)) + 1, echo_map.shape[1]
         image = _resized(echo_map, shape)
 
@@ -149,10 +193,10 @@ class Writer:
         colored[middle] = NADIR
         Image.fromarray(colored).save(self.path("echomapAdj.png"))
 
-        if self.config.outputs.echomapcolored:
+        if self.config.outputs.echo_map_colored:
             angles = _resized(products.angle_map[:, column], shape)
-            angles /= 4 * grid.atdist / grid.atstep  # facets at each cross-track distance
-            swath = self.config.radar.swathangle
+            angles /= 4 * grid.along_distance / grid.along_step  # facets at each cross-track distance
+            swath = self.config.radar.swath_angle
             inside = angles < swath / 2
             stripe = (angles / swath + 0.5) % 2 >= 1 if swath else np.zeros(shape, bool)
             colored = np.dstack(
@@ -166,8 +210,11 @@ class Writer:
             colored[max(0, middle - 1) : middle + 2] = NADIR_ON_COLOR
             Image.fromarray(colored).save(self.path("echomapColored.png"))
 
-    def _save_ground(self, products: Products, ground: GroundGrid) -> None:
-        """Logarithm of the mean power of each pixel, 0 where there are no facets."""
+    def _save_ground(self, products: Products, ground: EchoMapGrid) -> None:
+        """Write the echo map as a georeferenced TIFF.
+
+        Each pixel holds the logarithm of the mean power, or 0 if no facet falls into it.
+        """
         lit = products.ground_power > 0
         image = np.zeros(ground.shape, np.float32)
         image[lit] = np.log10(products.ground_power[lit] / products.ground_count[lit])
@@ -179,19 +226,23 @@ class Writer:
 
 
 class FacetWriter:
-    """Writes every facet of every position, as CSV files or as one HDF5 file."""
+    """Writes every facet of every position, for studies of single echoes.
+
+    Writes one HDF5 file, or a CSV file for each position, or both. Data goes to disk after each position,
+    because a whole track does not fit in memory.
+    """
 
     COLUMNS = ("pwr", "twtt", "theta", "phi", "center_lat", "center_lon", "center_elev")
 
     def __init__(self, config: Config, track: Track, prefix: str) -> None:
         self.config, self.prefix, self.count = config, prefix, 0
         self.file: h5py.File | None = None
-        if config.outputs.exportfacetsarrayh5:
+        if config.outputs.facets_hdf5:
             self.file = h5py.File(prefix + "out.h5", "w")
             lon, lat, height = to_lonlat(config, track.position.T)
             for name, values in (("lat", lat), ("lon", lon), ("elev", height)):
                 self.file.create_dataset(f"spacecraft_{name}", data=values, compression="gzip")
-            facets = 2 * (2 * config.grid.along) * (2 * config.grid.across)
+            facets = 2 * (2 * config.grid.along_count) * (2 * config.grid.across_count)
             for name in self.COLUMNS:
                 self.file.create_dataset(
                     f"facets_{name}",
@@ -203,8 +254,12 @@ class FacetWriter:
                 )
 
     def write(self, echoes: Echoes) -> None:
+        """Write the facets of the next position.
+
+        Has to be called in the order of the track. Facets without terrain data are NaN in the HDF5 file.
+        """
         lon, lat, height = to_lonlat(self.config, echoes.center)
-        travel_time = 2 * echoes.range / self.config.radar.speedlight
+        travel_time = 2 * echoes.range / self.config.radar.speed_of_light
         angles = echoes.look_angle, echoes.azimuth
         if self.file:
             for name, values in zip(
@@ -214,7 +269,7 @@ class FacetWriter:
                 row = np.full(dataset.shape[1], np.nan)
                 row[echoes.facet] = values
                 dataset[self.count] = row
-        if self.config.outputs.exportfacetsarray:
+        if self.config.outputs.facets_csv:
             with np.errstate(divide="ignore"):
                 decibels = 10 * np.log10(echoes.power / echoes.power.max(initial=np.finfo(float).tiny))
             np.savetxt(

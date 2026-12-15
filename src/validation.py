@@ -1,8 +1,8 @@
-"""Compare simulations with the ones that the PDS archives.
+"""Compare simulations with those in NASA's archive.
 
-The archive used a terrain model that is not public. Its heights differ from MOLA by up to some
-tens of meters, which changes slowly along a track and moves all echoes of a column up or down together.
-The comparison takes out that slow change and then checks that the rest matches.
+The archive used a terrain model that is not public. Its heights differ from MOLA by up to some tens of
+meters, which changes slowly along a track and moves all echoes of a column together. The comparison takes
+out that slow change, and then checks that the rest matches.
 """
 
 from dataclasses import dataclass
@@ -21,7 +21,10 @@ BLOCK = 50  # columns that one correlation covers
 
 @dataclass(frozen=True)
 class Comparison:
-    """How well a simulation matches the archived one. Shifts are in samples, simulation minus archive."""
+    """How well a simulation matches the archived one.
+
+    Shifts are in samples, and positive if the simulated echoes are later.
+    """
 
     columns: int
     shift: float  # median
@@ -31,6 +34,10 @@ class Comparison:
 
     @property
     def passed(self) -> bool:
+        """Whether the simulations agree.
+
+        The limits were chosen after seeing results. The terrain models differ too much for stricter ones.
+        """
         # Chosen after seeing results. The terrain models differ too much for stricter limits.
         return self.first_spread <= 5 and self.correlation >= 0.96 and abs(self.power_ratio - 1) <= 0.02
 
@@ -48,7 +55,10 @@ class Comparison:
 
 
 def read_archive(image: Path, table: Path) -> tuple[Floats, pd.DataFrame]:
-    """The combined simulation, (lines, columns), and the table of echo locations."""
+    """Read a simulation from NASA's archive.
+
+    Returns the combined image as (samples, columns), and the table with the positions of its echoes.
+    """
     sides = np.memmap(image, "<f4", "r").reshape(3, LINES, -1)
     return sides[2].astype(np.float64), pd.read_csv(table)
 
@@ -56,7 +66,11 @@ def read_archive(image: Path, table: Path) -> tuple[Floats, pd.DataFrame]:
 def compare(
     simulated: Floats, nadir: pd.DataFrame, first: pd.DataFrame, archived: Floats, returns: pd.DataFrame
 ) -> Comparison:
-    """Compare a simulation, and its nadir.csv and firstReturn.csv tables, with the archived products."""
+    """Compare a simulated image and its tables with the archived ones.
+
+    Correlates the logarithm of the power in blocks of columns, each moved by its own shift. Rows that are
+    empty in both images are left out, because they would raise the correlation.
+    """
     difference = nadir["sample"] - returns["NadirLine"]
     shift = difference.rolling(SMOOTH, center=True, min_periods=1).median().to_numpy()
     first_shift = (first["sample"] - returns["FirstLine"]).to_numpy()

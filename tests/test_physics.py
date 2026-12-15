@@ -9,20 +9,20 @@ import rasterio
 from rasterio.transform import from_bounds
 
 from simc import pipeline
-from simc.config import BODIES, Config, FacetGrid, Navigation, Outputs, Radar
-from simc.navigation import Navigation as Positions
-from simc.sim import Simulator, Track
-from simc.terrain import Raster, Terrain
+from simc.config import BODIES, Config, GridConfig, OutputConfig, RadarConfig, TrackConfig
+from simc.navigation import Positions
+from simc.simulator import Simulator, Track
+from simc.terrain import TerrainFile, TerrainWindow
 
 C = 299792458
 ALTITUDE = 20000
-GRID = FacetGrid(atdist=300, ctdist=9000, atstep=100, ctstep=50)
-RADAR = Radar(body="mars", dt=37.5e-9, tracesamples=6000)
+GRID = GridConfig(along_distance=300, across_distance=9000, along_step=100, across_step=50)
+RADAR = RadarConfig(body="mars", sample_time=37.5e-9, samples=6000)
 
 
 def settings(body, radar=RADAR, grid=GRID):
     radar = dataclasses.replace(radar, body=body)
-    return Config(Navigation("+proj=longlat", "GetNav_akHypo"), radar, grid, Outputs())
+    return Config(TrackConfig("+proj=longlat", "GetNav_akHypo"), radar, grid, OutputConfig())
 
 
 def make_raster(path, body, heights, crs=None):
@@ -33,7 +33,7 @@ def make_raster(path, body, heights, crs=None):
     profile |= {"width": columns, "height": rows, "transform": from_bounds(8, 28, 12, 32, columns, rows)}
     with rasterio.open(path, "w", **profile) as file:
         file.write(heights, 1)
-    return Raster.open(path)
+    return TerrainFile.open(path)
 
 
 def make_track(body, latitude=None, longitude=None):
@@ -47,7 +47,7 @@ def make_track(body, latitude=None, longitude=None):
 
 def echoes_over(raster, track, body, radar=RADAR, grid=GRID, position=2):
     window = raster.window(track.footprint(grid))
-    ground = Terrain.read(raster, window, clamp=False)
+    ground = TerrainWindow.read(raster, window, clamp=False)
     return Simulator(track, ground, dataclasses.replace(radar, body=body), grid).echoes(position)
 
 
@@ -56,9 +56,9 @@ def test_flat_ground_returns_first_from_straight_below(body, tmp_path):
     raster = make_raster(tmp_path / "flat.tif", body, np.zeros((200, 200)))
     echoes = echoes_over(raster, make_track(body), body)
     assert echoes.range.min() == pytest.approx(ALTITUDE, abs=1)
-    middle = GRID.across
+    middle = GRID.across_count
     assert abs(int(echoes.across[echoes.range.argmin()]) - middle) <= 3
-    assert echoes.facet.size == 2 * 6 * 2 * GRID.across
+    assert echoes.facet.size == 2 * 6 * 2 * GRID.across_count
 
 
 @pytest.mark.parametrize("body", BODIES)
@@ -75,7 +75,7 @@ def test_power_follows_the_facet_equation(tmp_path):
     echoes = echoes_over(raster, make_track("moon"), "moon")
     nearest = echoes.range.argmin()
     # The grid is as high as the platform, so facets on the ground are smaller by the ratio of the radii.
-    area = GRID.atstep * GRID.ctstep / 2 * (1737400 / (1737400 + ALTITUDE)) ** 2
+    area = GRID.along_step * GRID.across_step / 2 * (1737400 / (1737400 + ALTITUDE)) ** 2
     assert echoes.power[nearest] == pytest.approx(area**2 / ALTITUDE**4, rel=1e-3)
 
 
@@ -150,7 +150,7 @@ def test_interpolation_works_on_terrain_in_degrees(tmp_path):
     """The original reads degrees as meters here and runs out of memory."""
     rows = np.linspace(0, 1000, 2000)[:, None]
     raster = make_raster(tmp_path / "slope.tif", "earth", np.broadcast_to(rows, (2000, 2000)).copy())
-    radar = dataclasses.replace(RADAR, deminterp=True)
+    radar = dataclasses.replace(RADAR, interpolation="cubic")
     track = make_track("earth")
     stepped, smooth = (echoes_over(raster, track, "earth", r) for r in (RADAR, radar))
     assert smooth.power.size == stepped.power.size
@@ -175,6 +175,6 @@ def test_repeated_positions_repeat_the_column(tmp_path):
     raster = make_raster(tmp_path / "flat.tif", "moon", np.zeros((200, 200)))
     products, late = pipeline.simulate(settings("moon"), raster, track)
     assert late == 0
-    expected_row = int(2 * ALTITUDE / C / RADAR.dt)
+    expected_row = int(2 * ALTITUDE / C / RADAR.sample_time)
     first_rows = (products.combined > 0).argmax(axis=0)
     assert np.abs(first_rows - expected_row).max() <= 1

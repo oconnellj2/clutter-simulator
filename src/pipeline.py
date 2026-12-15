@@ -1,4 +1,7 @@
-"""Run a whole simulation."""
+"""Run a whole simulation, from input files to output files.
+
+The track is cut into pieces that run on separate CPU cores. The result does not depend on how many.
+"""
 
 import logging
 import multiprocessing
@@ -14,10 +17,10 @@ from tqdm import tqdm
 
 from . import __version__, navigation
 from .config import Config
-from .output import FacetWriter, Writer
-from .products import GroundGrid, Products
-from .sim import Echoes, Simulator, Track
-from .terrain import Raster, Terrain
+from .output import FacetWriter, ProductWriter
+from .products import EchoMapGrid, Products
+from .simulator import Echoes, Simulator, Track
+from .terrain import TerrainFile, TerrainWindow
 
 log = logging.getLogger(__name__)
 
@@ -26,14 +29,18 @@ PIECE = 64  # positions that one process simulates at a time
 
 def simulate(
     config: Config,
-    raster: Raster,
+    raster: TerrainFile,
     track: Track,
-    ground: GroundGrid | None = None,
+    ground: EchoMapGrid | None = None,
     export: Callable[[Echoes], None] | None = None,
 ) -> tuple[Products, int]:
-    """Simulate a track in this process. Returns the products and the number of late echoes."""
+    """Simulate a track, or a piece of one, in this process.
+
+    Reads only the terrain around it. Returns the products, and the number of echoes after the recorded
+    time. If export is given, it gets the echoes of each position.
+    """
     window = raster.window(track.footprint(config.grid))
-    terrain = Terrain.read(raster, window, clamp=config.radar.dembump)
+    terrain = TerrainWindow.read(raster, window, clamp=config.radar.extend_edges)
     simulator = Simulator(track, terrain, config.radar, config.grid)
     products = Products.empty(config, len(track), ground)
     below, valid = simulator.nadir()
@@ -49,24 +56,28 @@ def simulate(
 
 def run(
     config: Config,
-    navigation_path: str | Path,
+    track_path: str | Path,
     terrain_path: str | Path,
     output_folder: str | Path,
     *,
     jobs: int | None = None,
     progress: bool = False,
 ) -> Products:
-    """Simulate a track file over a terrain file and write the outputs that the config asks for."""
+    """Simulate a track file over a terrain file, and write the results.
+
+    Uses one process for each CPU core unless jobs says otherwise. Also writes a log with the settings, and
+    warns about echoes after the recorded time. Returns the products for further use.
+    """
     start = time.perf_counter()
     folder = Path(output_folder)
     folder.mkdir(parents=True, exist_ok=True)
-    prefix = str(folder / Path(navigation_path).name.split(".")[0]) + "_"
+    prefix = str(folder / Path(track_path).name.split(".")[0]) + "_"
 
-    track = Track.build(navigation.read(config.navigation.navfunc, navigation_path, config.navigation.navsys))
-    raster = Raster.open(terrain_path)
+    track = Track.build(navigation.read(config.track.reader, track_path, config.track.coordinate_system))
+    raster = TerrainFile.open(terrain_path)
     ground = None
-    if config.outputs.echomapgeoref:
-        ground = GroundGrid.over(raster, raster.window(track.footprint(config.grid)))
+    if config.outputs.echo_map_georeferenced:
+        ground = EchoMapGrid.over(raster, raster.window(track.footprint(config.grid)))
     pieces = [track.piece(slice(i, i + PIECE)) for i in range(0, len(track), PIECE)]
     jobs = min(jobs or os.process_cpu_count() or 1, len(pieces))
 
@@ -85,14 +96,14 @@ def run(
             late += count
             start_position += part.left.shape[1]
             bar.update(part.left.shape[1])
-    Writer(config, track, prefix).save(products, ground)
+    ProductWriter(config, track, prefix).save(products, ground)
 
     seconds = time.perf_counter() - start
     lines = [
         f"simc {__version__}",
-        f"track: {navigation_path}",
+        f"track: {track_path}",
         f"terrain: {terrain_path}",
-        *(f"{section}: {getattr(config, section)}" for section in ("navigation", "radar", "grid", "outputs")),
+        *(f"{section}: {getattr(config, section)}" for section in ("track", "radar", "grid", "outputs")),
         f"columns: {len(track.column)}, distinct positions: {len(track)}",
         f"columns without terrain data below: {int((products.nadir != products.nadir)[0].sum())}",
         f"echoes outside of the recorded time: {late}",
