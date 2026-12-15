@@ -143,7 +143,7 @@ def _kaguya(path: Path, _navsys: str) -> Positions:
     delay, which fits the surface echoes of the files tested. The number of rows follows from the same rule,
     so it is checked here. Broken records have no altitude, and get positions in between their neighbors.
 
-    The strongest echoes come about 5 rows (200 m) later than the ground in the simulation. The cause is unknown.
+    The strongest echoes come about 5 rows (200 m) later than the simulated ground. The cause is unknown.
     """
     records = np.fromfile(path, KAGUYA_RECORD, count=kaguya_columns(path))
     longitude = records["longitude"].astype(np.float64)
