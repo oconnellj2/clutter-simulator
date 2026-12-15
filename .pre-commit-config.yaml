@@ -11,28 +11,17 @@ repos:
         exclude: ^tests/data/
       - id: trailing-whitespace
         exclude: ^tests/data/
-  # These run the versions in uv.lock, the same as in CI.
   - repo: local
     hooks:
-      - id: ruff-check
-        name: ruff check
-        entry: uv run --locked ruff check --force-exclude --fix
+      - id: format
+        name: make format
+        entry: make format
         language: system
         types_or: [python, pyi]
-      - id: ruff-format
-        name: ruff format
-        entry: uv run --locked ruff format --force-exclude
-        language: system
-        types_or: [python, pyi]
-      - id: mypy
-        name: mypy
-        entry: uv run --locked mypy
-        language: system
-        types: [python]
         pass_filenames: false
-      - id: uv-lock
-        name: uv.lock is up to date
-        entry: uv lock --check
+      - id: lint
+        name: make lint
+        entry: make lint
         language: system
-        files: ^(pyproject\.toml|uv\.lock)$
+        files: \.py$|^(pyproject\.toml|uv\.lock)$
         pass_filenames: false

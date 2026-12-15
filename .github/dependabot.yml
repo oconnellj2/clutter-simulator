@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Gives time for a compromised release to be found.
+    cooldown:
+      default-days: 7
     groups:
       python:
         patterns: ['*']
@@ -11,6 +14,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Gives time for a compromised release to be found.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ['*']

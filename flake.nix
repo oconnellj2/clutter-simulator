@@ -46,6 +46,8 @@
             (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
           ]
         );
+
+      editable = workspace.mkEditablePyprojectOverlay { root = "$REPO_ROOT"; };
     in
     {
       packages = eachSystem (pkgs: {
@@ -60,24 +62,22 @@
         };
       });
 
+      # The tools from uv.lock, with simc itself running from the working copy.
       devShells = eachSystem (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            pkgs.python314
+            (((pythonSet pkgs).overrideScope editable).mkVirtualEnv "simc-dev" workspace.deps.all)
+            pkgs.gnumake
             pkgs.uv
           ];
           env = {
-            UV_PYTHON = lib.getExe pkgs.python314;
+            RUN = ""; # make finds the tools on the path
+            UV_NO_SYNC = "1";
             UV_PYTHON_DOWNLOADS = "never";
-          }
-          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-            # Libraries that the Python wheels expect to find on the system.
-            LD_LIBRARY_PATH = lib.makeLibraryPath pkgs.pythonManylinuxPackages.manylinux1;
           };
           shellHook = ''
             unset PYTHONPATH
-            uv sync --quiet
-            source .venv/bin/activate
+            export REPO_ROOT=$PWD
           '';
         };
       });
@@ -89,7 +89,7 @@
             ''
               cp -r ${./.}/. . && chmod -R u+w .
               export HOME=$TMPDIR
-              ruff check && ruff format --check && mypy && pytest -p no:cacheprovider
+              make check RUN=
               touch $out
             '';
       });
