@@ -80,11 +80,20 @@ def places(body: str) -> list[Place]:
 def look_up(name: str, body: str | None = None) -> list[Place]:
     """Find the places with a name, on one body or on all of them.
 
-    Raises DataError with similar names if there are none.
+    Raises DataError with similar names if there are none. A list that cannot be downloaded only matters if
+    the name is not in the others.
     """
-    everywhere = [place for where in ([body] if body else BODIES) for place in places(where)]
+    everywhere: list[Place] = []
+    failure = None
+    for where in [body] if body else BODIES:
+        try:
+            everywhere += places(where)
+        except DataError as error:
+            failure = error
     wanted = _plain(name)
     found = [place for place in everywhere if wanted in (_plain(place.name), _plain(place.plain_name))]
+    if not found and failure:
+        raise failure
     if not found:
         similar = sorted(
             {place.name for place in everywhere if wanted in _plain(f"{place.name} {place.plain_name}")},

@@ -107,3 +107,19 @@ class Alaska(Archive):
         table.insert(0, "id", list(_tracks()))
         table.insert(1, "start", pd.to_datetime(table["id"].str[9:], format="%Y%m%d-%H%M%S"))
         return table
+
+    def segments(self) -> pd.DataFrame:
+        """List the parts between the stored positions, because planes turn."""
+        tracks = _tracks()
+        fixes = [fixes[:2] for _, fixes in tracks.values()]
+        start = np.concatenate([part[:, :-1] for part in fixes], axis=1)
+        stop = np.concatenate([part[:, 1:] for part in fixes], axis=1)
+        return pd.DataFrame(
+            {
+                "id": np.repeat(list(tracks), [part.shape[1] - 1 for part in fixes]),
+                "start_latitude": start[0],
+                "stop_latitude": stop[0],
+                "start_longitude": start[1],
+                "stop_longitude": stop[1],
+            }
+        )

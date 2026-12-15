@@ -42,6 +42,14 @@ class Archive(ABC):
         """
         return None
 
+    def segments(self) -> pd.DataFrame:
+        """List the straight parts of all tracks, in a table like that of observations().
+
+        That is one part for each observation, if the archive only tells where they start and stop.
+        """
+        table = self.observations()
+        return pd.DataFrame() if table is None else table
+
     def observations(self) -> pd.DataFrame | None:
         """List all observations in the archive, or return None if there is no list.
 

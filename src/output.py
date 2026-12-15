@@ -4,6 +4,7 @@ File names start with the name of the track file and end like those of simc 1, s
 still work.
 """
 
+import re
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -27,26 +28,34 @@ NADIR = (50, 200, 200)
 NADIR_ON_COLOR = (0, 255, 0)
 
 PICTURES = ("overlay.png", "combinedAdj.png", "combined.png")  # the most useful first
-OTHERS = (
-    "combined*",
+FILES = (
+    *PICTURES,
+    "combined.img",
+    "combinedColored.png",
     "left.png",
     "right.png",
-    "echomap*",
+    "echomap.png",
+    "echomapAdj.png",
+    "echomapColored.png",
+    "echomap.tif",
     "nadir.csv",
     "firstReturn.csv",
     "out.h5",
-    "fcalc_*.csv",
+    "simLog.txt",
 )
 
 
-def remove_old(folder: Path) -> None:
-    """Remove the results of an earlier run from the folder of an observation.
+def replace_results(new: Path, folder: Path) -> None:
+    """Move finished results to the folder of an observation, in place of those of an earlier run.
 
-    Otherwise they would mix with the new ones if the settings changed. Other files stay.
+    Results that the new run did not make are removed too, because its settings can differ. Other files stay.
     """
-    for pattern in (*PICTURES, *OTHERS, "simLog.txt"):
-        for path in folder.glob(pattern):
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in folder.iterdir():
+        if path.name in FILES or re.fullmatch(r"fcalc_\d+\.csv", path.name):
             path.unlink()
+    for path in new.iterdir():
+        path.replace(folder / path.name)
 
 
 def _scaled(image: Floats) -> Floats:

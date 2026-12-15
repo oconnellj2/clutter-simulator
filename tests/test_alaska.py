@@ -1,5 +1,11 @@
 """Recordings over Alaska, with the list of tracks that is part of simc."""
 
+import signal
+import socket
+import subprocess
+import sys
+import time
+
 import numpy as np
 import pytest
 import rasterio
@@ -7,7 +13,7 @@ from PIL import Image
 from rasterio.transform import from_origin
 
 from simc import cache, cli, navigation
-from simc.archives import archive_of, maps
+from simc.archives import alaska, archive_of, maps
 
 ID = "IRARES1B_20160525-210510"
 ALASKA = archive_of(ID)
@@ -30,13 +36,14 @@ def test_list_covers_alaska():
 
 
 def test_every_track_moves_like_a_plane():
-    """The positions of all tracks are in one table, so a wrong offset would mix two flights."""
-    for name in ALASKA.observations()["id"][::50]:
-        table = np.loadtxt(ALASKA.track(name), delimiter=",", skiprows=1)
-        north, east = np.diff(table[:, 0]) * 111e3, np.diff(table[:, 1]) * 111e3 * np.cos(np.radians(60))
-        assert np.hypot(north, east).max() < 100, name
-        assert (table[:, 2] > 0).all(), name
-        assert (table[:, 2] < 7000).all(), name
+    """Some columns of the recordings have the position of another moment, far from the flight."""
+    for name, (column, (latitude, longitude, height)) in alaska._tracks().items():
+        north, east = np.diff(latitude) * 111e3, np.diff(longitude) * 111e3 * np.cos(np.radians(60))
+        step = np.hypot(north, east)
+        # The longest pause of a recording, without which the plane moves by less than 40 m per column.
+        assert step.max() < 2500, name
+        assert np.median(step / np.diff(column)) < 40, name
+        assert ((height > 0) & (height < 7000)).all(), name
 
 
 def test_unknown_recording_is_missing():
@@ -71,6 +78,51 @@ def test_terrain_is_cut_out_around_the_track(folder, monkeypatch):
         assert file.bounds.left == pytest.approx(x.min() - 4400, abs=100)
         assert file.bounds.top == pytest.approx(y.max() + 4400, abs=100)
     assert list(cache.cached_files()) == [path]
+
+
+def test_more_terrain_is_loaded_for_a_wider_grid(monkeypatch):
+    copied = []
+
+    def copy(edges, part):
+        copied.append(edges)
+        part.write_bytes(b"terrain")
+
+    monkeypatch.setattr(maps, "_copy_arctic", copy)
+    narrow, wide = ALASKA.terrain(ID, 4000), ALASKA.terrain(ID, 9000)
+    assert narrow != wide
+    assert copied[1][0] < copied[0][0] - 5000
+    assert ALASKA.terrain(ID, 4000) == narrow
+    assert len(copied) == 2
+
+
+@pytest.fixture
+def silent_server():
+    """Accept connections and never answer."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield f"/vsicurl/http://127.0.0.1:{server.getsockname()[1]}/dem.vrt"
+
+
+def test_silent_server_is_given_up(silent_server, monkeypatch):
+    monkeypatch.setattr(maps, "ARCTIC", silent_server)
+    monkeypatch.setattr(maps, "STALLED", 1)
+    start = time.monotonic()
+    with pytest.raises(cache.DataError, match="Check the internet connection"):
+        ALASKA.terrain(ID, 4000)
+    assert time.monotonic() - start < 60
+
+
+def test_ctrl_c_works_while_waiting_for_a_server(silent_server):
+    code = "import sys; from simc import cli; from simc.archives import maps; maps.ARCTIC = sys.argv[1]; "
+    code += "cli.main(['fetch', sys.argv[2]])"
+    process = subprocess.Popen(
+        [sys.executable, "-c", code, silent_server, ID], stderr=subprocess.PIPE, text=True
+    )
+    time.sleep(4)
+    process.send_signal(signal.SIGINT)
+    try:
+        assert "Stopped." in process.communicate(timeout=10)[1]
+    finally:
+        process.kill()
 
 
 def test_terrain_without_a_connection_is_explained(monkeypatch):

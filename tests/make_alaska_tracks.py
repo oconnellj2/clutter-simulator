@@ -21,6 +21,8 @@ CATALOG = (
 )
 OUTPUT = Path(__file__).parents[1] / "src" / "archives" / "alaska.npz"
 SPACING = 50  # meters between the positions to keep. The plane flies smoothly, so the rest is interpolated.
+START = 20  # columns in which the clock can be wrong
+PAUSE = 20  # seconds between two columns, longer than any real pause at the start
 BLOCK = 1 << 16
 
 
@@ -71,7 +73,7 @@ class RemoteFile(io.RawIOBase):
 
 session = requests.Session()
 retry = Retry(total=5, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504))
-session.mount("https://", HTTPAdapter(max_retries=retry))
+session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=12))
 session.headers["User-Agent"] = "simc"
 
 
@@ -83,36 +85,52 @@ def recordings():
         yield next(link for link in links if link.startswith("https") and link.endswith(".h5"))
 
 
+def own_fixes(fixes):
+    """Interpolate the radar's own GPS, which repeats each fix until the next one."""
+    every = np.arange(len(fixes))
+    known = np.flatnonzero(np.append(True, np.diff(fixes["lat"]) != 0) | (every == every[-1]))
+    return np.array([np.interp(every, known, fixes[key][known]) for key in ("lat", "lon", "hgt")])
+
+
+def distance(a, b):
+    """Measure the distance between positions in meters. Good enough for short ones."""
+    north, east = (a[0] - b[0]) * 111.2e3, (a[1] - b[1]) * 111.2e3 * np.cos(np.radians(b[0]))
+    return np.hypot(north, east)
+
+
 def track(url):
     name = url.rsplit("/", 1)[1].removesuffix(".h5")
     try:
         with h5py.File(RemoteFile(session, url)) as file:
-            samples, columns = file["drv/proc0"].shape
-            precise = "ext/nav0" in file
-            fixes = file["ext/nav0" if precise else "raw/loc0"][:]
-            picks = [file.get(f"drv/pick/twtt_{kind}", np.zeros(1))[:] for kind in ("surf", "bed")]
-            rate = file["raw/rx0"].attrs["samplingFrequency"]["value"]
-        # The counts of lidar and glacier bed picks help to choose good examples.
-        print(name, samples, columns, precise, *((pick > 0).sum() for pick in picks), rate, flush=True)
-        known = np.arange(columns)
-        if not precise:
-            # The radar's own receiver repeats each fix until the next one.
-            known = np.flatnonzero(np.append(True, np.diff(fixes["lat"]) != 0) | (known == columns - 1))
-        every = np.arange(columns)
-        return (
-            name,
-            every,
-            np.array([np.interp(every, known, fixes[key][known]) for key in ("lat", "lon", "hgt")]),
-        )
+            own, time = file["raw/loc0"][:], file["raw/time0"][:]
+            precise = file["ext/nav0"][:] if "ext/nav0" in file else None
     except (OSError, KeyError, requests.RequestException) as error:
         print(f"{name} cannot be used: {type(error).__name__}", file=sys.stderr, flush=True)
         return None
+    if precise is None:
+        position = own_fixes(own)
+    else:
+        # The radar's own GPS is less exact, and lags behind by up to 3 km in some recordings.
+        position = np.array([precise[key] for key in ("lat", "lon", "hgt")])
+    start = first_column(time["fullS"] + time["fracS"])
+    position[:, :start] = position[:, [start]]
+    print(name, position.shape[1], "own" if precise is None else "precise", start, flush=True)
+    return name, np.arange(position.shape[1]), position
+
+
+def first_column(seconds):
+    """Find the first column with the right time.
+
+    In a few recordings the clock was wrong for up to six columns, and then jumped by minutes or hours. Their
+    positions are where the plane was at that wrong time, up to 70 km away.
+    """
+    jumps = np.flatnonzero(np.abs(np.diff(seconds[:START])) > PAUSE)
+    return jumps[-1] + 1 if len(jumps) else 0
 
 
 def thin(column, track):
     """Keep one position for each SPACING, the ends, and both sides of gaps in the recording."""
-    north, east = np.diff(track[0]) * 111e3, np.diff(track[1]) * 111e3 * np.cos(np.radians(track[0][1:]))
-    step = np.append(0, np.hypot(north, east))
+    step = np.append(0, distance(track[:, 1:], track[:, :-1]))
     keep = np.append(1, np.diff(np.cumsum(step) // SPACING)) > 0
     keep[:-1] |= step[1:] > SPACING
     keep[-1] = True
@@ -132,6 +150,6 @@ def save(names, tracks):
 
 
 if __name__ == "__main__":
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(12) as pool:
         found = [result for result in pool.map(track, sorted(recordings())) if result]
     save([name for name, *_ in found], [track for _, *track in found])

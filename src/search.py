@@ -1,5 +1,6 @@
 """Find observations by place and date, in the lists of the archives."""
 
+from collections.abc import Sequence
 from datetime import datetime
 
 import numpy as np
@@ -33,7 +34,7 @@ def _angle(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64
 def distances(table: pd.DataFrame, latitude: float, longitude: float) -> NDArray[np.float64]:
     """Measure how far each track passes from a place, as an angle in radians.
 
-    Takes the shortest path between the ends of a track, because the index holds nothing in between.
+    Takes the shortest path between the ends of a track.
     """
     place = _vectors(pd.Series([latitude]), pd.Series([longitude])).repeat(len(table), axis=0)
     first = _vectors(table["start_latitude"], table["start_longitude"])
@@ -50,15 +51,15 @@ def distances(table: pd.DataFrame, latitude: float, longitude: float) -> NDArray
 
 def find(
     archive: Archive,
-    near: tuple[float, float] | None = None,
+    near: Sequence[tuple[float, float]] = (),
     within: float = 25,
     since: datetime | None = None,
     until: datetime | None = None,
 ) -> pd.DataFrame:
     """Find observations of an archive near a place, in a period, or both.
 
-    Near is a latitude and an east longitude in degrees, and within is in km. Until is not part of the period.
-    Sorted by distance if there is a place, or else by time.
+    Near has the latitude and east longitude of one or more places in degrees, and within is in km. Until is
+    not part of the period. Sorted by distance to the closest place if there is one, or else by time.
     """
     table = archive.observations()
     if table is None:
@@ -68,6 +69,9 @@ def find(
     if until:
         table = table[table["start"] < until]
     if near:
-        table = table.assign(distance=RADII[archive.body] * distances(table, *near))
+        segments = archive.segments()
+        closest = np.min([distances(segments, *place) for place in near], axis=0)
+        kilometers = pd.Series(RADII[archive.body] * closest, index=segments["id"]).groupby(level=0).min()
+        table = table.assign(distance=table["id"].map(kilometers))
         table = table[table["distance"] <= within].sort_values("distance", kind="stable")
     return table.reset_index(drop=True)

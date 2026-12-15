@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
@@ -178,11 +179,11 @@ def _validate(args: argparse.Namespace) -> bool:
     return passed
 
 
-def _place(args: argparse.Namespace) -> tuple[tuple[float, float] | None, float, str]:
-    """Work out where to search: the place, the distance around it in km, and the body.
+def _place(args: argparse.Namespace) -> tuple[list[tuple[float, float]], float, str]:
+    """Work out where to search: the places, the distance around them in km, and the body.
 
     A named feature is searched as far as its edge. A name that Mars shares with the Moon means the one on
-    Mars, unless the body is given.
+    Mars, unless the body is given. Glaciers that share a name are all searched.
     """
     name = " ".join(args.place)
     if name and args.near:
@@ -190,21 +191,20 @@ def _place(args: argparse.Namespace) -> tuple[tuple[float, float] | None, float,
     if not name:
         within, body = args.within or NEARBY, args.body or "mars"
         if not args.near:
-            return None, within, body
+            return [], within, body
         if len(args.near) != 2 or abs(args.near[0]) > 90 or abs(args.near[1]) > 360:
             raise ValueError('Coordinates are a latitude and an east longitude, such as NEAR="18.6 226"')
-        return (args.near[0], args.near[1]), within, body
+        return [(args.near[0], args.near[1])], within, body
     found = places.look_up(name, args.body)
-    place = found[0]
-    size = f", {place.diameter:,.0f} km across" if place.diameter else ""
-    print(
-        f"{place.name} on {BODY_NAMES[place.body]}: {place.latitude:.1f} N, {place.longitude:.1f} E{size}",
-        file=sys.stderr,
-    )
-    for body in dict.fromkeys(other.body for other in found if other.body != place.body):
+    here = [place for place in found if place.body == found[0].body]
+    for place in here:
+        size = f", {place.diameter:,.0f} km across" if place.diameter else ""
+        where = f"{place.latitude:.1f} N, {place.longitude:.1f} E{size}"
+        print(f"{place.name} on {BODY_NAMES[place.body]}: {where}", file=sys.stderr)
+    for body in dict.fromkeys(place.body for place in found if place not in here):
         print(f"There is another on {BODY_NAMES[body]}. For that, add BODY={body}", file=sys.stderr)
-    within = args.within or max(NEARBY, place.diameter / 2)
-    return (place.latitude, place.longitude), within, place.body
+    within = args.within or max(NEARBY, *(place.diameter / 2 for place in here))
+    return [(place.latitude, place.longitude) for place in here], within, here[0].body
 
 
 def _find(args: argparse.Namespace) -> bool:
@@ -266,10 +266,20 @@ def _run(args: argparse.Namespace) -> bool:
         except cache.DataError as error:
             log.warning("No overlay: %s", error)
     folder = Path(args.output) / args.observation
-    output.remove_old(folder)
-    pipeline.run(
-        settings, track, terrain, folder, prefix="", jobs=args.jobs, progress=args.progress, measured=measured
-    )
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    # Earlier results stay until this run has finished.
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=f".{args.observation}_") as new:
+        pipeline.run(
+            settings,
+            track,
+            terrain,
+            new,
+            prefix="",
+            jobs=args.jobs,
+            progress=args.progress,
+            measured=measured,
+        )
+        output.replace_results(Path(new), folder)
     picture = next((folder / name for name in output.PICTURES if (folder / name).exists()), None)
     print(f"Done. Look at {picture} first" if picture else f"Done. The results are in {folder}/")
     if picture and (sys.stdout.isatty() if args.open is None else args.open):

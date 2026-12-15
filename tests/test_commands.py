@@ -12,7 +12,7 @@ import pytest
 import rasterio
 from affine import Affine
 
-from simc import cache, cli
+from simc import cache, cli, pipeline
 from simc.archives import SHARAD, maps, sharad
 
 ID = "s_00168901"
@@ -139,13 +139,36 @@ def test_missing_terrain_is_not_called_a_missing_observation(cached, monkeypatch
 def test_results_of_an_earlier_run_are_replaced(tmp_path, capsys):
     folder = tmp_path / "out" / ID
     folder.mkdir(parents=True)
-    for name in ("overlay.png", "out.h5", "notes.txt"):
+    mine = "notes.txt", "combined_annotated.png", "echomap_paper.png", "fcalc_notes.csv"
+    for name in ("overlay.png", "out.h5", "fcalc_0.csv", *mine):
         (folder / name).write_text("old")
     assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1", "--no-overlay"]) == 0
     assert "combinedAdj.png first" in capsys.readouterr().out
     assert not (folder / "overlay.png").exists()
     assert not (folder / "out.h5").exists()
-    assert (folder / "notes.txt").read_text() == "old"
+    assert not (folder / "fcalc_0.csv").exists()
+    assert {(folder / name).read_text() for name in mine} == {"old"}
+
+
+@pytest.mark.usefixtures("cached")
+@pytest.mark.parametrize("failure", [KeyboardInterrupt, OSError("The disk is full")])
+def test_earlier_results_survive_a_run_that_fails(tmp_path, monkeypatch, failure):
+    folder = tmp_path / "out" / ID
+    folder.mkdir(parents=True)
+    (folder / "combined.img").write_text("old")
+
+    def run(_settings, _track, _terrain, new, **_):
+        (Path(new) / "combined.img").write_text("half")
+        raise failure
+
+    monkeypatch.setattr(pipeline, "run", run)
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        assert cli.main(["run", ID, "-o", str(tmp_path / "out")]) != 0
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert (folder / "combined.img").read_text() == "old"
+    assert [path.name for path in (tmp_path / "out").iterdir()] == [ID]
 
 
 @pytest.mark.skipif(not shutil.which("make"), reason="needs make")

@@ -51,10 +51,23 @@ def test_distance_to_a_track(latitude, longitude, degrees):
 
 
 def test_place_and_period():
-    assert list(search.find(SHARAD, near=(18.6, 222.5), within=50)["id"]) == ["s_00168902"]
+    assert list(search.find(SHARAD, near=[(18.6, 222.5)], within=50)["id"]) == ["s_00168902"]
     assert list(search.find(SHARAD, since=datetime(2007, 1, 1))["id"]) == ["s_01294501"]
     assert len(search.find(SHARAD, until=datetime(2007, 1, 1))) == 2
-    assert search.find(SHARAD, near=(18.6, 222.5), since=datetime(2007, 1, 1)).empty
+    assert search.find(SHARAD, near=[(18.6, 222.5)], since=datetime(2007, 1, 1)).empty
+    both = search.find(SHARAD, near=[(0, 0.5), (18.6, 222.5)], within=50)
+    assert set(both["id"]) == {"s_00168902", "s_01294501"}
+
+
+def test_flights_are_found_where_they_turn():
+    """A plane is often far from the line between the ends of its flight."""
+    alaska = next(archive for archive in ARCHIVES if archive.body == "earth")
+    parts = alaska.segments()
+    name = parts["id"].value_counts().index[0]
+    track = parts[parts["id"] == name]
+    for _, part in track.iloc[:: len(track) // 7].iterrows():
+        here = (part["start_latitude"], part["start_longitude"])
+        assert name in set(search.find(alaska, near=[here], within=0.1)["id"])
 
 
 def test_command(capsys):
@@ -146,3 +159,34 @@ def test_kaguya_list_is_complete():
     assert table["start_latitude"].between(-90, 90).all()
     assert table["stop_longitude"].between(-180, 360).all()
     assert table.notna().all(axis=None)
+
+
+@pytest.mark.usefixtures("gazetteer")
+def test_places_that_share_a_name_are_all_searched(monkeypatch, capsys):
+    twins = [
+        Place("Twin Glacier", "earth", 60.0, 219.5, 0, ""),
+        Place("Twin Glacier", "earth", 60.2, 220.7, 0, ""),
+    ]
+    monkeypatch.setattr(places, "look_up", lambda *_: twins)
+    assert cli.main(["find", "Twin", "Glacier", "--limit", "1000"]) == 0
+    output = capsys.readouterr()
+    assert output.err.count("Twin Glacier on Earth") == 2
+    found = {line.split()[0] for line in output.out.splitlines()}
+    alaska = next(archive for archive in ARCHIVES if archive.body == "earth")
+    for twin in twins:
+        assert set(search.find(alaska, near=[(twin.latitude, twin.longitude)])["id"]) <= found
+
+
+@pytest.mark.usefixtures("gazetteer")
+def test_one_missing_list_does_not_stop_the_others(monkeypatch):
+    working = places.fetch
+
+    def fetch(url, folder):
+        if url == places.ALASKA:
+            raise DataError("Cannot download the glaciers")
+        return working(url, folder)
+
+    monkeypatch.setattr(places, "fetch", fetch)
+    assert places.look_up("sao vallis")[0].body == "mars"
+    with pytest.raises(DataError, match="Cannot download the glaciers"):
+        places.look_up("malaspina glacier")
