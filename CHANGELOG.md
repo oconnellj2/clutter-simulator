@@ -1,33 +1,49 @@
 # Changelog
 
-## 2.0.0 (not released)
+## December 2026
 
-Changes since [lpl-tapir/simc](https://github.com/lpl-tapir/simc) at `f061413`. Config files still work, but their
-results can change where this list says so.
+- Merged simc into this repository and rebuilt it on current libraries
+- Full SHARAD track (4,719 columns): 46 s to 9 s on a 12-core M2 Pro, or 17 s on one core
+- Peak memory on one core: 2.8 GB, from up to 6.6 GB
+- `simc run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
+- `simc validate ID` compares a simulation with the one in the PDS
+- 15 config files became `instruments.toml`. Old `.ini` files still work
+- Added tests against the original simc and the PDS, CI, pre-commit hooks, uv, make and Nix
+- Fixed Mars echoes that arrived 190 m early, because of a wrong reference radius
+- Fixed the HDF5 facet export, which wrote zeros
+- Fixed swapped nadir coordinates on EPSG:4326 terrain, and facets lost at terrain edges
+- Fixed `demInterp` running out of memory on terrain in degrees
+- Config files can no longer run Python code
+- Removed scripts and settings that only worked on lab computers
 
-### Added
+## 2024 to August 2026
 
-- `simc run`, `fetch`, `validate` and `cache`. Inputs come from the PDS, with checksums and a local cache.
-- Work runs on all CPU cores. The `-p` progress bar that the README promised works.
-- `demInterp = cells`, which draws straight lines between terrain pixels. `sharad_fpb.ini` now uses it.
-- Tests against the original and the PDS, CI, pre-commit hooks, a lock file and a Nix flake.
+- simc released as a Python package, January 2024 (Michael Christoffersen)
+- Drone radar, Ceres and Europa (Roberto Aguilar)
+- Support for current versions of pyproj (Brandon S. Tober)
+- Dipole antenna, swath angle and georeferenced echo maps (Roberto Aguilar)
 
-### Fixed
+## 2023
 
-- **Mars echoes were about 34 samples (190 m) early**, because MOLA heights were read against 3,396,190 m instead
-  of 3,396,000 m. The terrain file's own ellipsoid is used now.
-- Latitudes and heights in the Mars tables are on the IAU 2000 ellipsoid, as their header says. They were on a sphere.
-- Terrain was cut too tightly, which lost facets at the edges.
-- Nadir positions had latitude and longitude swapped on terrain in EPSG:4326.
-- `demInterp = True` ran out of memory on terrain in degrees.
-- `exportFacetsArrayH5` wrote zeros. It now writes the facets, one column at a time, to save memory.
-- `echomap.tif` counted only one facet per pixel and column.
-- Config files could run Python code through `navfunc`. Only the listed readers are accepted now.
-- simc crashed with current versions of its dependencies.
+- Lunar simulations, with every facet exported (Roberto Aguilar)
 
-### Removed
+## October 2021
 
-- `batch/` and `example/` scripts with paths on lab computers, the `fetch/` scripts that `simc fetch` replaces, and
-  `config/sharad_hrsc_roberto.ini`. All are in the git history.
-- The settings `centerPlane` and `red`, which had no effect. They are ignored.
-- The areoid raster for SHARAD. The PDS track file holds the same radius.
+- [MRO SHARAD Clutter Simulations](https://doi.org/10.17189/nbdh-2k53) published in the PDS, by M. Christoffersen,
+  J. Holt, S. Kempf, J. O'Connell and R. Aguilar. Still updated about every three months
+
+## April 2020
+
+- First version of [simc](https://github.com/lpl-tapir/simc) (Michael Christoffersen)
+- Airborne radar over Alaska, added in June
+
+## May 2019 to January 2020
+
+- First version of clutter-simulator, in Python and C, as undergraduate research at the University of Arizona's Lunar
+  and Planetary Laboratory (James O'Connell)
+
+## Before 2019
+
+- MultiSim, for several planets and instruments (Michael Christoffersen)
+- UTSIM, in C, for SHARAD
+- [Choudhary, Holt and Kempf (2016)](https://doi.org/10.1109/LGRS.2016.2581799), the power equation that simc uses

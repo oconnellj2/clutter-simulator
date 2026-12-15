@@ -2,7 +2,7 @@
 
 Simulates the surface clutter that planetary sounding radars record, on Mars, the Moon, Earth and other bodies.
 
-![SHARAD radar image of Olympus Mons above its clutter simulation](docs/s_00168902.png)
+![SHARAD radar image of Olympus Mons above its clutter simulation](.github/olympus-mons.png)
 
 *Orbit 1689, observation 02, climbing Olympus Mons. Above: what the SHARAD radar recorded. Below: what simc
 predicts from the shape of the surface alone. Each image has its own contrast and covers 97 microseconds from
@@ -27,20 +27,25 @@ Install [uv](https://docs.astral.sh/uv/), then:
 ```sh
 git clone https://github.com/oconnellj2/clutter-simulator
 cd clutter-simulator
-uv run simc run s_00168901
+make run ID=s_00168901
 ```
 
 This downloads the track and the terrain from NASA's Planetary Data System (PDS), simulates the observation and
-writes images and tables to `output/`. The first run downloads about 130 MB of terrain for each quarter of a
-latitude band that the track crosses. Later runs use the cache.
+writes images and tables to `output/`. The first run downloads about 130 MB of terrain for each map tile that the
+track crosses. Later runs use the cache.
 
 `s_00168901` is orbit 1689, observation 01. SHARAD can record several observations in an orbit. You can find IDs
 in the [PDS index](https://pds-geosciences.wustl.edu/mro/mro-m-sharad-5-radargram-v2/mrosh_2101/index/).
 
-With [Nix](https://nixos.org), `nix run . -- run s_00168901` does the same, and `nix develop` opens a shell with
-Python, uv and all packages.
+With [Nix](https://nixos.org) you need nothing else, not even a clone:
+
+```sh
+nix run github:oconnellj2/clutter-simulator -- run s_00168901
+```
 
 ## Commands
+
+Type `uv run` before each of these, or activate `.venv` first.
 
 | Command | What it does |
 | --- | --- |
@@ -55,18 +60,9 @@ Set `SIMC_CACHE` to keep the cache somewhere else.
 
 ## Your own data
 
-`CONFIG` is an `.ini` file, or the name of one in [`src/simc/configs`](src/simc/configs). Copy the one closest to
-your instrument. These are the settings that matter most:
-
-| Setting | Meaning |
-| --- | --- |
-| `navfunc` | The format of the track file. [`navigation.py`](src/simc/navigation.py) lists them |
-| `navsys` | The coordinate system of the track, as a PROJ string |
-| `body` | `mars`, `moon`, `earth`, `ceres` or `europa` |
-| `dt`, `traceSamples` | Length of a time sample in seconds, and how many to record |
-| `atDist`, `ctDist` | How far to look along and across the track, in meters |
-| `atStep`, `ctStep` | Size of the surface facets, in meters |
-| `demInterp` | `False`: terrain in steps. `cells`: straight lines between pixels. `True`: a cubic surface |
+`CONFIG` is the name of an instrument in [`instruments.toml`](src/instruments.toml), or your own `.toml` file.
+To make one, copy the lines of the closest instrument and change them. That file explains the settings.
+The `.ini` files of simc 1 also work. [`navigation.py`](src/navigation.py) reads the track formats.
 
 The terrain can be any raster that GDAL reads, if it has a coordinate system. **Its heights must be above the
 ellipsoid of that coordinate system**, not above a geoid or areoid. Track heights must be above the ellipsoid of
@@ -81,30 +77,28 @@ ellipsoid of that coordinate system**, not above a geoid or areoid. Track height
 | `combinedAdj.png` | With more contrast, the point straight below in cyan and the first return in magenta |
 | `echomap.png`, `echomapAdj.png`, `echomap.tif` | Where on the ground the echoes come from |
 | `nadir.csv`, `firstReturn.csv` | Position, height and time sample of those two points |
-| `out.h5`, `fcalc_*.csv` | Range, angles and power of every facet, if `exportFacetsArrayH5` or `exportFacetsArray` is on |
+| `out.h5`, `fcalc_*.csv` | Range, angles and power of every facet, if `outputs` has `exportFacetsArrayH5` or `exportFacetsArray` |
 | `simLog.txt` | Settings and warnings of the run |
-
-## Is it right?
-
-The tests compare simc with the original simc on Mars, the Moon and Earth, with the simulations that NASA
-archives, and with answers that follow from geometry. [docs/validation.md](docs/validation.md) has the results,
-the limits and the open questions.
 
 ## Development
 
-```sh
-uv sync
-uv run pre-commit install
-uv run pytest              # no network connection needed
-uv run pytest -m network   # compares whole observations with the PDS
-```
+The code in `src/` is installed as the Python package `simc`. `make` lists the commands. The main ones are
+`make setup`, `make check` and `make format`.
+
+| Tool | What it does here |
+| --- | --- |
+| uv | Installs Python and the exact packages in `uv.lock`, and runs every tool |
+| make | Names the commands. The pre-commit hooks, CI and Nix call the same ones |
+| Nix | Optional. `nix develop` opens a shell with everything in `uv.lock`. `make nix` builds and tests it in a sandbox |
+
+CI runs the hooks and tests on Linux and macOS with Python 3.13 and 3.14, the Nix build, and the comparison with the
+archive. The comparison also runs every Monday.
 
 ## History and credits
 
-- **MultiSim and simc** by Michael Christoffersen, with Roberto Aguilar and the TAPIR lab at the University of
-  Arizona's Lunar and Planetary Laboratory: [lpl-tapir/simc](https://github.com/lpl-tapir/simc). This repository
-  continues that code and keeps its history. [CHANGELOG.md](CHANGELOG.md) lists what changed.
-- **The first clutter-simulator** in this repository, by James O'Connell, is at the tag `legacy-multisim`.
+- **Simulators**: MultiSim and [simc](https://github.com/lpl-tapir/simc) by Michael Christoffersen, with Roberto Aguilar,
+  Brandon S. Tober and the TAPIR lab at the University of Arizona. The first clutter-simulator by James O'Connell. This repository
+  continues both and keeps their commits. See the [changelog](CHANGELOG.md).
 - **The method** follows Choudhary, Holt and Kempf (2016), *Surface clutter and echo location analysis for the
   interpretation of SHARAD data from Mars*, IEEE Geoscience and Remote Sensing Letters.
 - **Archived simulations**: [MRO SHARAD clutter simulations](https://doi.org/10.17189/nbdh-2k53), PDS Geosciences Node.
