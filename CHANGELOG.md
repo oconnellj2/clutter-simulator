@@ -4,9 +4,10 @@
 
 - Merged simc into this repository and rebuilt it on current libraries
 - `overlay.png` shows which echoes in the real radar image the surface explains
-- `make find` finds observations of Mars and the Moon by place name, coordinates and date
+- `make find` finds observations of Mars, the Moon and Alaska by place name, coordinates and date
 - Every observation gets its own folder in `output/`, and its picture opens at the end
 - Lunar radar images of Kaguya, from JAXA's archive
+- Flights over Alaska with the ARES radar, without an Earthdata login
 - Simulations run on all CPU cores, about five times as fast and with less memory
 - `make run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
 - `make validate ID` compares a simulation with the one in the PDS

@@ -26,6 +26,28 @@ FIRST_RETURN = (255, 0, 255)
 NADIR = (50, 200, 200)
 NADIR_ON_COLOR = (0, 255, 0)
 
+PICTURES = ("overlay.png", "combinedAdj.png", "combined.png")  # the most useful first
+OTHERS = (
+    "combined*",
+    "left.png",
+    "right.png",
+    "echomap*",
+    "nadir.csv",
+    "firstReturn.csv",
+    "out.h5",
+    "fcalc_*.csv",
+)
+
+
+def remove_old(folder: Path) -> None:
+    """Remove the results of an earlier run from the folder of an observation.
+
+    Otherwise they would mix with the new ones if the settings changed. Other files stay.
+    """
+    for pattern in (*PICTURES, *OTHERS, "simLog.txt"):
+        for path in folder.glob(pattern):
+            path.unlink()
+
 
 def _scaled(image: Floats) -> Floats:
     """Stretch an image to the range from 0 to 255.

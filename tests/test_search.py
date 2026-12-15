@@ -79,16 +79,30 @@ MARK = (
 )
 
 
+GLACIERS = """feature_name|feature_class|prim_lat_dec|prim_long_dec
+Malaspina Glacier|Glacier|59.97|-140.52
+Malaspina Lake|Lake|59.9|-140.3
+"""
+
+
 @pytest.fixture
 def gazetteer(tmp_path, monkeypatch):
     """Two small files like those of the USGS."""
     marks = {
-        "MARS": [("São Vallis", "Sao Vallis", 80, 0, 0), ("Galle", "Galle", 10, 100, -50)],
+        "MARS": [
+            ("São Vallis", "Sao Vallis", 80, 0, 0),
+            ("Galle", "Galle", 10, 100, -50),
+            ("Puławy", "Pulawy", 52, 283.4, -36.4),
+        ],
         "MOON": [("Galle", "Galle", 21, 22.3, 55.9)],
     }
 
     def fetch(url, _folder):
         path = tmp_path / url.rsplit("/", 1)[1]
+        if url == places.ALASKA:
+            with zipfile.ZipFile(path, "w") as file:
+                file.writestr("Text/DomesticNames_AK.txt", GLACIERS)
+            return path
         body = path.name.split("_")[0]
         with zipfile.ZipFile(path, "w") as file:
             file.writestr("doc.kml", KML.format("".join(MARK.format(*mark) for mark in marks[body])))
@@ -99,11 +113,19 @@ def gazetteer(tmp_path, monkeypatch):
 
 @pytest.mark.usefixtures("gazetteer")
 def test_names_work_without_accents_and_capitals():
-    assert places.look_up("sao vallis") == [Place("São Vallis", "mars", 0, 0, 80)]
+    assert places.look_up("sao vallis") == [Place("São Vallis", "mars", 0, 0, 80, "Sao Vallis")]
+    assert places.look_up("pulawy")[0].name == "Puławy"
     assert [place.body for place in places.look_up("Galle")] == ["mars", "moon"]
     assert [place.body for place in places.look_up("Galle", "moon")] == ["moon"]
     with pytest.raises(DataError, match="Did you mean São Vallis"):
         places.look_up("vallis")
+
+
+@pytest.mark.usefixtures("gazetteer")
+def test_glaciers_of_alaska(capsys):
+    assert [place.name for place in places.places("earth")] == ["Malaspina Glacier"]
+    assert cli.main(["find", "malaspina", "glacier"]) == 0
+    assert "Next: make run IRARES1B_" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("gazetteer")

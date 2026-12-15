@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import rasterio
 
-from simc import cli, config
+from simc import cli, config, pipeline
 
 
 @pytest.mark.parametrize("name", config.bundled())
@@ -108,6 +108,16 @@ def test_echo_map_lies_on_the_terrain(mars, tmp_path):
         values = image.read(1)
         assert (values < 0).any()
         assert np.isfinite(values).all()
+
+
+def test_mistyped_terrain_keeps_earlier_results(moon, tmp_path):
+    outputs = config.OutputConfig(facets_hdf5=True)
+    settings = dataclasses.replace(moon.settings, outputs=outputs)
+    facets = tmp_path / f"{moon.track.stem}_out.h5"
+    facets.write_text("earlier")
+    with pytest.raises(OSError, match="No such file"):
+        pipeline.run(settings, moon.track, tmp_path / "typo.tif", tmp_path, jobs=1)
+    assert facets.read_text() == "earlier"
 
 
 def test_command_line(mars, tmp_path, capsys):

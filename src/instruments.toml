@@ -11,6 +11,16 @@
 # outputs      without this line: showNadir, showFret, combined, combinedAdj, left, right,
 #              binary, echomap, echomapAdj, nadir, fret
 
+# Arizona Radio-Echo Sounder over Alaska. The public images end after 2000 samples, or 3 km.
+[ares]
+navigation = { navsys = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", navfunc = "GetNav_DJI" }
+simParams = { body = "earth", dt = 10e-9, traceSamples = 2000, demBump = true, demInterp = "cells" }
+facetParams = { atDist = 3000, ctDist = 3000, atStep = 30, ctStep = 30 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combined", "left", "right", "binary", "echomap", "echomapAdj",
+    "nadir", "fret",
+]
+
 # 500 km above Earth
 [arise]
 navigation = { navsys = "+proj=geocent +R=6378137 +no_defs", navfunc = "GetNav_ARISE" }

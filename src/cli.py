@@ -18,11 +18,13 @@ from typing import NoReturn
 
 import numpy as np
 
-from . import __version__, archives, cache, config, pipeline, places, search, validation
+from . import __version__, archives, cache, config, output, pipeline, places, search, validation
 from .archives import SHARAD
 from .archives.maps import lola
 from .progress import Progress
 from .terrain import TerrainFile
+
+BODY_NAMES = {"mars": "Mars", "moon": "the Moon", "earth": "Earth"}
 
 COMMANDS = ("find", "run", "fetch", "validate", "cache")
 NEARBY = 25  # km, how far find looks around a place
@@ -136,12 +138,13 @@ def _inputs(observation: str, settings: config.Config) -> tuple[Path, Path]:
     """
     archive = archives.archive_of(observation)
     try:
-        return archive.track(observation), archive.terrain(observation, _reach(settings))
+        track = archive.track(observation)
     except cache.MissingError as error:
         raise cache.DataError(
             f"The {archive.radar} archive has no observation {observation}. "
             'To find some that exist, try: make find "Olympus Mons"'
         ) from error
+    return track, archive.terrain(observation, _reach(settings))
 
 
 def _reach(settings: config.Config) -> float:
@@ -193,13 +196,13 @@ def _place(args: argparse.Namespace) -> tuple[tuple[float, float] | None, float,
         return (args.near[0], args.near[1]), within, body
     found = places.look_up(name, args.body)
     place = found[0]
+    size = f", {place.diameter:,.0f} km across" if place.diameter else ""
     print(
-        f"{place.name} on {place.body.capitalize()}: {place.latitude:.1f} N, {place.longitude:.1f} E, "
-        f"{place.diameter:,.0f} km across",
+        f"{place.name} on {BODY_NAMES[place.body]}: {place.latitude:.1f} N, {place.longitude:.1f} E{size}",
         file=sys.stderr,
     )
-    if any(other.body != place.body for other in found):
-        print("The Moon has one too. For that, add BODY=moon", file=sys.stderr)
+    for body in dict.fromkeys(other.body for other in found if other.body != place.body):
+        print(f"There is another on {BODY_NAMES[body]}. For that, add BODY={body}", file=sys.stderr)
     within = args.within or max(NEARBY, place.diameter / 2)
     return (place.latitude, place.longitude), within, place.body
 
@@ -243,7 +246,9 @@ def _open(picture: Path) -> None:
     desktop = sys.platform == "darwin" or "DISPLAY" in os.environ or "WAYLAND_DISPLAY" in os.environ
     program = shutil.which("open" if sys.platform == "darwin" else "xdg-open")
     if program and desktop and not remote:
-        subprocess.run([program, picture], check=False, capture_output=True)  # noqa: S603
+        # Not waited for, because some programs run until the user closes the picture.
+        quiet = subprocess.DEVNULL
+        subprocess.Popen([program, picture], stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True)  # noqa: S603
 
 
 def _run(args: argparse.Namespace) -> bool:
@@ -261,12 +266,13 @@ def _run(args: argparse.Namespace) -> bool:
         except cache.DataError as error:
             log.warning("No overlay: %s", error)
     folder = Path(args.output) / args.observation
+    output.remove_old(folder)
     pipeline.run(
         settings, track, terrain, folder, prefix="", jobs=args.jobs, progress=args.progress, measured=measured
     )
-    picture = folder / ("combinedAdj.png" if measured is None else "overlay.png")
-    print(f"Done. Look at {picture} first" if picture.exists() else f"Done. The results are in {folder}/")
-    if picture.exists() and (sys.stdout.isatty() if args.open is None else args.open):
+    picture = next((folder / name for name in output.PICTURES if (folder / name).exists()), None)
+    print(f"Done. Look at {picture} first" if picture else f"Done. The results are in {folder}/")
+    if picture and (sys.stdout.isatty() if args.open is None else args.open):
         _open(picture)
     return True
 
@@ -323,12 +329,12 @@ def _simulate(args: argparse.Namespace) -> bool:
     settings = config.load(args.config)
     navigation = args.navigation or settings.track_path
     terrain = args.terrain or settings.terrain_path
-    output = args.output or settings.output_folder
-    if not (navigation and terrain and output):
-        named = (("-n or navPath", navigation), ("-d or demPath", terrain), ("-o or outPath", output))
+    folder = args.output or settings.output_folder
+    if not (navigation and terrain and folder):
+        named = (("-n or navPath", navigation), ("-d or demPath", terrain), ("-o or outPath", folder))
         raise config.ConfigError(f"Not given: {', '.join(name for name, path in named if not path)}")
-    pipeline.run(settings, navigation, terrain, output, jobs=args.jobs, progress=args.progress)
-    print(f"Done. The results are in {output}/")
+    pipeline.run(settings, navigation, terrain, folder, jobs=args.jobs, progress=args.progress)
+    print(f"Done. The results are in {folder}/")
     return True
 
 

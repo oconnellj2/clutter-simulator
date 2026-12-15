@@ -1,20 +1,29 @@
-"""Download the terrain of Mars and the Moon from NASA's Planetary Data System (PDS).
+"""Download the terrain of Mars, the Moon and Alaska.
 
-Terrain arrives as separate tiles, and small .vrt files join them into one global map.
+Mars and the Moon come from NASA's Planetary Data System (PDS), as separate tiles that small .vrt files
+join into one global map. Alaska comes from ArcticDEM, of which only the part around a track is downloaded.
 """
 
 import math
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
 import pyproj
+import rasterio
+from rasterio.errors import RasterioError
+from rasterio.windows import Window
 
-from ..cache import cache_folder, fetch, write_atomically
+from ..cache import DataError, cache_folder, fetch, is_cached, keep, write_atomically
 from ..positions import Floats
+from ..progress import Progress
 
 PDS = "https://pds-geosciences.wustl.edu"
 MOLA = f"{PDS}/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg128"
 LOLA = f"{PDS}/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/cylindrical/img"
+ARCTIC = (
+    "/vsicurl/https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/arcticdem/mosaics/v4.1/10m_dem_tiles.vrt"
+)
 
 # SHA-256 of the MOLA radius tiles, recorded on 2026-12-15.
 MOLA_CHECKSUMS = {
@@ -36,6 +45,7 @@ MOLA_CHECKSUMS = {
     "megr88n270hb.img": "303aa0cd885d40bd3f8304bac33963113193c9130f7c2e69629a06e102d4088a",
 }
 
+STRIP = 512  # rows of ArcticDEM to read at a time
 ROWS, COLUMNS = 5632, 11520  # pixels in a MOLA tile, 44 by 90 degrees
 # How far the terrain of the PDS simulations lies east and south of the MOLA label, in pixels, measured from
 # their nadir heights. The cause is unknown. Real SHARAD echoes of steep ground fit the label better, on 15 of
@@ -122,6 +132,53 @@ def lola() -> Path:
       <SourceBand>1</SourceBand>
     </SimpleSource>"""
     return _global_map("lola/lola_height.vrt", 1737400, (23040, 11520), source)
+
+
+def arctic(name: str, track: Floats, reach: float) -> Path:
+    """Download the terrain around a track in the Arctic, as a map of its own.
+
+    Heights are from ArcticDEM of the Polar Geospatial Center, in meters above the WGS 84 ellipsoid, with a
+    pixel every 10 m.
+    """
+    path = cache_folder() / "alaska" / f"{name}_terrain.tif"
+    if is_cached(path):
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    x, y = pyproj.Transformer.from_crs(4978, 3413, always_xy=True).transform(*track.T)[:2]
+    # The map is stretched by a few percent away from 70 degrees north.
+    reach *= 1.1
+    options = {
+        "AWS_NO_SIGN_REQUEST": "YES",
+        "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+        "GDAL_HTTP_CONNECTTIMEOUT": "20",
+        "GDAL_HTTP_MAX_RETRY": "3",
+    }
+    part = path.with_name(f"{name}_{os.getpid()}.part")
+    try:
+        with rasterio.Env(**options), rasterio.open(ARCTIC) as source:
+            top, left = source.index(x.min() - reach, y.max() + reach)
+            bottom, right = source.index(x.max() + reach, y.min() - reach)
+            size = {"width": right - left, "height": bottom - top}
+            place = source.window_transform(Window(left, top, **size))
+            profile = {"driver": "GTiff", "count": 1, "dtype": "float32", "compress": "deflate"}
+            profile |= {"crs": source.crs, "transform": place, "nodata": source.nodata} | size
+            with (
+                rasterio.open(part, "w", **profile) as file,
+                Progress("ArcticDEM", size["height"], "rows") as bar,
+            ):
+                for start in range(0, size["height"], STRIP):
+                    rows = min(STRIP, size["height"] - start)
+                    heights = source.read(1, window=Window(left, top + start, size["width"], rows))
+                    file.write(heights, 1, window=Window(0, start, size["width"], rows))
+                    bar.update(rows)
+        keep(part, path)
+    except RasterioError as error:
+        raise DataError(
+            "Cannot load the terrain of Alaska from ArcticDEM. Check the internet connection and try again."
+        ) from error
+    finally:
+        part.unlink(missing_ok=True)
+    return path
 
 
 def _global_map(

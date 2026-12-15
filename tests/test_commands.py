@@ -3,6 +3,8 @@
 import hashlib
 import shutil
 import signal
+import subprocess
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -121,3 +123,39 @@ def test_ctrl_c_stops_without_a_traceback(monkeypatch, capsys):
     finally:
         signal.signal(signal.SIGINT, before)
     assert "Stopped." in capsys.readouterr().err
+
+
+def test_missing_terrain_is_not_called_a_missing_observation(cached, monkeypatch, capsys):
+    def missing(*_, **__):
+        raise cache.MissingError("https://example.org/tile.img does not exist")
+
+    assert cached
+    monkeypatch.setattr(sharad, "mola_along", missing)
+    assert cli.main(["run", ID]) == 2
+    assert "tile.img does not exist" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("cached")
+def test_results_of_an_earlier_run_are_replaced(tmp_path, capsys):
+    folder = tmp_path / "out" / ID
+    folder.mkdir(parents=True)
+    for name in ("overlay.png", "out.h5", "notes.txt"):
+        (folder / name).write_text("old")
+    assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1", "--no-overlay"]) == 0
+    assert "combinedAdj.png first" in capsys.readouterr().out
+    assert not (folder / "overlay.png").exists()
+    assert not (folder / "out.h5").exists()
+    assert (folder / "notes.txt").read_text() == "old"
+
+
+@pytest.mark.skipif(not shutil.which("make"), reason="needs make")
+@pytest.mark.parametrize("place", ["nix olympica", "Olympus Mons"])
+def test_place_names_never_start_other_make_targets(place):
+    """Make sees each word as something to build."""
+    folder = Path(__file__).parents[1]
+    result = subprocess.run(
+        ["make", "-n", "find", *place.split()], cwd=folder, capture_output=True, text=True, check=True
+    )
+    assert f"find '{place}'" in result.stdout
+    assert "flake" not in result.stdout
+    assert not result.stderr

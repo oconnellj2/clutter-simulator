@@ -4,9 +4,9 @@ Simulates the surface clutter that planetary sounding radars record, on Mars, th
 
 ![Radar image of the north polar ice cap of Mars, colored by what the surface explains](.github/polar-cap.jpg)
 
-*The edge of the north polar ice cap of Mars, seen by the SHARAD radar in orbit 5522. Orange echoes are explained by the
-shape of the surface, and blue ones are not. The blue bands on the right are layers of ice below the ground. The orange
-lines that cross them look like layers too, but come from slopes beside the track.*
+*The north polar ice cap of Mars, seen by the SHARAD radar in orbit 12945. Orange echoes are explained by the shape of the
+surface, and blue ones are not. The blue bands inside the cap are layers of ice. The short orange streaks between them
+look like something buried, but come from slopes beside the track.*
 
 ## Why simulate clutter
 
@@ -28,25 +28,31 @@ It runs on Linux and macOS, with `make` and `git`. Install [uv](https://docs.ast
 ```sh
 git clone https://github.com/oconnellj2/clutter-simulator
 cd clutter-simulator
-make run s_00552201
+make run s_01294501
 ```
 
 This installs and downloads everything that it needs, simulates the observation in the picture above, and opens the result.
-Every observation gets its own folder, such as `output/s_00552201/`. The first run downloads about 130 MB of terrain for each map tile that the track crosses. Later
+Every observation gets its own folder, such as `output/s_01294501/`. The first run downloads about 130 MB of terrain for each map tile that the track crosses. Later
 runs use the cache.
 
 | Command | What it does |
 | --- | --- |
-| `make find Olympus Mons` | Find observations of a place on Mars or the Moon. Also takes `SINCE=2007` and `UNTIL=2009` |
-| `make find NEAR="18.6 226"` | The same for a latitude and east longitude. Add `BODY=moon` for the Moon, and `WITHIN=100` to search 100 km around |
-| `make run ID` | Simulate an observation of SHARAD (`s_00552201`), MARSIS (`e_08700`) or Kaguya (`LRS_SWH_RV20_20080620001958`) |
+| `make find Olympus Mons` | Find observations of a place on Mars or the Moon, or a glacier in Alaska. Also takes `SINCE=2007` and `UNTIL=2009` |
+| `make find NEAR="18.6 226"` | The same for a latitude and east longitude. Add `BODY=moon` or `BODY=earth` for the others, and `WITHIN=100` to search 100 km around |
+| `make run ID` | Simulate an observation, and compare it with the real radar image |
 | `make simulate CONFIG=… TRACK=… TERRAIN=…` | Simulate your own track and terrain |
 | `make fetch ID` | Only download the inputs. `make fetch moon` gets the terrain of the Moon (531 MB) |
 | `make validate ID` | Compare a SHARAD simulation with the one in NASA's archive |
 | `make cache` | List the downloads. Also `make cache verify`, `clear` and `path`. Set `SIMC_CACHE` to move them |
 
-`make find` covers SHARAD on Mars and Kaguya on the Moon. Kaguya's images are not focused along the track, so echoes have
-long tails that the simulation does not show.
+These radars work, and none of them needs an account:
+
+| Radar | Where | Example | Good to know |
+| --- | --- | --- | --- |
+| SHARAD | Mars | `s_01294501` | |
+| MARSIS | Mars | `e_08700` | No overlay, and `make find` does not list it. The ID is the orbit number |
+| Kaguya | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show |
+| ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice |
 
 ## Your own data
 
@@ -93,6 +99,9 @@ its settings to `instruments.toml`. `pipeline.simulate()` returns a result witho
 - **Archived simulations**: [MRO SHARAD clutter simulations](https://doi.org/10.17189/nbdh-2k53), PDS Geosciences Node.
 - **Terrain, tracks and radar images**: MOLA, LOLA, SHARAD and MARSIS teams, through the PDS. Kaguya LRS team, through
   JAXA's DARTS. Test terrain of Earth: USGS. Place names: IAU and USGS.
+- **Alaska**: Holt, Truffer, Larsen, Christoffersen and Tober (2021), [IceBridge ARES L1B Geolocated Radar Echo Strength
+  Profiles](https://doi.org/10.5067/X2H7MP5DBTYP), NASA NSIDC DAAC. Terrain: Porter et al. (2023),
+  [ArcticDEM Mosaics, Version 4.1](https://doi.org/10.7910/DVN/3VDC4W), Polar Geospatial Center.
 
 If you use simc in a paper, cite the original: [10.5281/zenodo.10595006](https://zenodo.org/doi/10.5281/zenodo.10595006).
 

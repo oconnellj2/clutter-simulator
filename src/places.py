@@ -1,6 +1,7 @@
-"""Look up places on Mars and the Moon by name.
+"""Look up places by name: features of Mars and the Moon, and glaciers of Alaska.
 
-The names are those of the International Astronomical Union, from the gazetteer of the USGS.
+All names come from the USGS. Those of Mars and the Moon are official names of the International
+Astronomical Union.
 """
 
 import unicodedata
@@ -8,11 +9,16 @@ import zipfile
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
+import pandas as pd
+
 from .cache import DataError, fetch
 
 NAMES = "https://asc-planetarynames-data.s3.us-west-2.amazonaws.com"
 KML = "{http://www.opengis.net/kml/2.2}"
-BODIES = ("mars", "moon")
+ALASKA = (
+    "https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/DomesticNames/DomesticNames_AK_Text.zip"
+)
+BODIES = ("mars", "moon", "earth")
 
 
 @dataclass(frozen=True)
@@ -26,7 +32,8 @@ class Place:
     body: str
     latitude: float
     longitude: float
-    diameter: float  # km
+    diameter: float  # km, 0 if unknown
+    plain_name: str = ""  # without special letters, if that differs
 
 
 def _plain(name: str) -> str:
@@ -35,11 +42,28 @@ def _plain(name: str) -> str:
     return "".join(letter for letter in letters if not unicodedata.combining(letter)).casefold().strip()
 
 
+def _glaciers() -> list[Place]:
+    """List the named glaciers of Alaska.
+
+    The list has no sizes.
+    """
+    with (
+        zipfile.ZipFile(fetch(ALASKA, "places")) as archive,
+        archive.open("Text/DomesticNames_AK.txt") as file,
+    ):
+        table = pd.read_csv(file, sep="|", encoding="utf-8-sig")
+    table = table[table["feature_class"] == "Glacier"]
+    rows = zip(table["feature_name"], table["prim_lat_dec"], table["prim_long_dec"] % 360, strict=True)
+    return [Place(name, "earth", latitude, longitude, 0) for name, latitude, longitude in rows]
+
+
 def places(body: str) -> list[Place]:
     """List all named places on a body.
 
-    Downloads the list the first time, 3 MB for Mars and 12 MB for the Moon.
+    Downloads the list the first time, 3 MB for Mars, 12 MB for the Moon and 1 MB for Alaska.
     """
+    if body == "earth":
+        return _glaciers()
     path = fetch(f"{NAMES}/{body.upper()}_nomenclature_center_pts.kmz", "places")
     with zipfile.ZipFile(path) as archive:
         kml = next(name for name in archive.namelist() if name.endswith(".kml"))
@@ -47,8 +71,9 @@ def places(body: str) -> list[Place]:
     found = []
     for mark in tree.iter(f"{KML}Placemark"):
         data = {item.get("name"): item.text or "" for item in mark.iter(f"{KML}SimpleData")}
-        numbers = (float(data[key]) for key in ("center_lat", "center_lon", "diameter"))
-        found.append(Place(mark.findtext(f"{KML}name", data["clean_name"]), body, *numbers))
+        latitude, longitude, diameter = (float(data[key]) for key in ("center_lat", "center_lon", "diameter"))
+        name = mark.findtext(f"{KML}name", data["clean_name"])
+        found.append(Place(name, body, latitude, longitude, diameter, data["clean_name"]))
     return found
 
 
@@ -59,9 +84,14 @@ def look_up(name: str, body: str | None = None) -> list[Place]:
     """
     everywhere = [place for where in ([body] if body else BODIES) for place in places(where)]
     wanted = _plain(name)
-    found = [place for place in everywhere if _plain(place.name) == wanted]
+    found = [place for place in everywhere if wanted in (_plain(place.name), _plain(place.plain_name))]
     if not found:
-        similar = sorted({place.name for place in everywhere if wanted in _plain(place.name)}, key=len)[:5]
+        similar = sorted(
+            {place.name for place in everywhere if wanted in _plain(f"{place.name} {place.plain_name}")},
+            key=len,
+        )[:5]
         hint = f" Did you mean {', '.join(similar)}?" if similar else ""
-        raise DataError(f"There is no place called {name!r} on {body or 'Mars or the Moon'}.{hint}")
+        raise DataError(
+            f"There is no place called {name!r} in the lists of {body or 'Mars, the Moon and Alaska'}.{hint}"
+        )
     return found

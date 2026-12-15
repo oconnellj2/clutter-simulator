@@ -9,7 +9,7 @@ from numpy.typing import NDArray
 from .archives.archive import Archive
 from .cache import DataError
 
-RADII = {"mars": 3389.5, "moon": 1737.4}  # km, mean
+RADII = {"mars": 3389.5, "moon": 1737.4, "earth": 6371.0}  # km, mean
 
 
 def _vectors(latitude: pd.Series, longitude: pd.Series) -> NDArray[np.float64]:

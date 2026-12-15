@@ -19,11 +19,13 @@ from .config import RadarConfig
 
 type Floats = NDArray[np.float64]
 
-SIZE = 1800, 900  # pixels, at most
+SIZE = 4800, 1200  # pixels, at most. Enough for most tracks to keep one pixel for each column and row
 BACKGROUND = np.array([5, 7, 14]) / 255
 EXPLAINED_FROM, EXPLAINED_AT = 2.0, 5.0  # decibels above level ground
-SURFACE_ROWS = 8  # samples around the echo from straight below that count as the surface
-ROWS_ABOVE, ROWS_BELOW = 60, 450  # samples to show around the surface
+# In SHARAD samples. Radars with shorter samples get more of them, for the same time.
+SHARAD_SAMPLE = 37.5e-9  # seconds
+SURFACE_ROWS = 8  # around the echo from straight below that count as the surface
+ROWS_ABOVE, ROWS_BELOW = 60, 450  # to show around the surface
 
 
 def _decibels(power: Floats) -> Floats:
@@ -43,6 +45,11 @@ def _ramp(value: Floats, start: float, stop: float) -> Floats:
     share = np.clip((value - start) / (stop - start), 0, 1)
     result: Floats = share * share * (3 - 2 * share)
     return result
+
+
+def _finer(radar: RadarConfig) -> float:
+    """Return how many samples of a radar fit in one of SHARAD, but at least 1."""
+    return max(1.0, SHARAD_SAMPLE / radar.sample_time)
 
 
 def level_ground(rows: int, nadir: Floats, height: Floats, radius: Floats, radar: RadarConfig) -> Floats:
@@ -71,18 +78,19 @@ def level_ground(rows: int, nadir: Floats, height: Floats, radius: Floats, radar
 def explained(simulated: Floats, nadir: Floats, height: Floats, radius: Floats, radar: RadarConfig) -> Floats:
     """Rate from 0 to 1 how well the surface explains an echo in each pixel.
 
-    Compares the simulation with level ground. The factor between the two is the median of their ratio,
-    because most ground is nearly level.
+    Compares the simulation with level ground. The factor between the two is the median of their ratio
+    near the surface, because most ground is nearly level.
     """
     blur = (max(1.0, 225e-9 / radar.sample_time), 2)
     power = scipy.ndimage.gaussian_filter(simulated, blur)
     level = scipy.ndimage.gaussian_filter(level_ground(len(simulated), nadir, height, radius, radar), blur)
     both = (simulated > 0) & (level > 0)
+    both[int(nadir.max()) + ROWS_BELOW :] = False  # further away there can be mountains
     factor = np.median(power[both] / level[both]) if both.any() else 1
     excess = _decibels(power) - _decibels(level * factor)
     bright = power > 1e-4 * power.max(axis=0)
     rating = np.where(bright, _ramp(excess, EXPLAINED_FROM, EXPLAINED_AT), 0)
-    surface = np.abs(np.arange(len(simulated))[:, None] - nadir) < SURFACE_ROWS
+    surface = np.abs(np.arange(len(simulated))[:, None] - nadir) < SURFACE_ROWS * _finer(radar)
     edges: Floats = scipy.ndimage.gaussian_filter(surface.astype(np.float64), (blur[0] / 2, 1))
     return np.maximum(rating, edges)
 
@@ -117,8 +125,8 @@ def save(
     if not known.any():
         raise ValueError("There is no terrain below the track to compare the radar image with")
     nadir, height, radius = (np.where(known, a, np.nanmedian(a)) for a in (nadir, height, radius))
-    top = max(0, int(nadir.min()) - ROWS_ABOVE)
-    part = slice(top, min(rows, int(nadir.max()) + ROWS_BELOW))
+    top = max(0, int(nadir.min() - ROWS_ABOVE * _finer(radar)))
+    part = slice(top, min(rows, int(nadir.max() + ROWS_BELOW * _finer(radar))))
     rating = explained(simulated[part], nadir - top, height, radius, radar) * known
     rating = np.clip(_fit(rating), 0, 1)[..., None]
 

@@ -20,7 +20,7 @@ from urllib3 import Retry
 
 from .progress import Progress
 
-FOLDERS = ("sharad", "marsis", "kaguya", "simulations", "mola", "lola", "places")
+FOLDERS = ("sharad", "marsis", "kaguya", "alaska", "simulations", "mola", "lola", "places")
 
 # Its warnings about each new attempt would only bury the message at the end.
 logging.getLogger("urllib3").setLevel(logging.ERROR)
@@ -70,7 +70,7 @@ def fetch(url: str, folder: str, *, sha256: str | None = None) -> Path:
     """
     name = url.rsplit("/", 1)[1]
     path = cache_folder() / folder / name
-    if path.exists() and _checksum_file(path).exists():
+    if is_cached(path):
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     with requests.Session() as session, tempfile.TemporaryDirectory(dir=path.parent) as temporary:
@@ -102,12 +102,22 @@ def fetch(url: str, folder: str, *, sha256: str | None = None) -> Path:
             ) from error
         if size and part.stat().st_size != size:
             raise DataError(f"The download of {url} is incomplete")
-        digest = _sha256(part)
-        if sha256 and digest != sha256:
+        if sha256 and _sha256(part) != sha256:
             raise DataError(f"{url} does not have the expected checksum")
-        part.replace(path)
-        write_atomically(_checksum_file(path), digest)
+        keep(part, path)
     return path
+
+
+def is_cached(path: Path) -> bool:
+    """Whether a file is in the cache and complete."""
+    return path.exists() and _checksum_file(path).exists()
+
+
+def keep(part: Path, path: Path) -> None:
+    """Move a finished file to its place in the cache, and note its checksum."""
+    digest = _sha256(part)
+    part.replace(path)
+    write_atomically(_checksum_file(path), digest)
 
 
 def write_atomically(path: Path, text: str) -> None:

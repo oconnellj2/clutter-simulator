@@ -162,13 +162,15 @@ def run(
     folder.mkdir(parents=True, exist_ok=True)
     start_of_path = f"{folder}/{f'{name}_' if prefix is None else prefix}"
 
-    track = read_track(config, track_path)
+    # Checked before any old results are replaced.
+    track, raster = read_track(config, track_path), TerrainFile.open(terrain_path)
+    raster.window(track.footprint(config.grid))
     with (
         Progress(name, len(track), "columns", enabled=progress) as bar,
         FacetWriter(config, track, start_of_path) as facets,
     ):
         export = facets.write if config.outputs.facets else None
-        result = simulate(config, track, TerrainFile.open(terrain_path), jobs=jobs, bar=bar, export=export)
+        result = simulate(config, track, raster, jobs=jobs, bar=bar, export=export)
     ProductWriter(result, start_of_path).save(measured)
 
     nadir = result.products.nadir

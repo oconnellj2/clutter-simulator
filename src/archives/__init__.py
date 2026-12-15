@@ -1,13 +1,14 @@
 """Public archives of radar observations, with one file for each radar."""
 
 from ..cache import DataError
+from .alaska import Alaska
 from .archive import Archive
 from .kaguya import Kaguya
 from .marsis import Marsis
 from .sharad import Sharad
 
 SHARAD = Sharad()
-ARCHIVES: tuple[Archive, ...] = (SHARAD, Marsis(), Kaguya())
+ARCHIVES: tuple[Archive, ...] = (SHARAD, Marsis(), Kaguya(), Alaska())
 
 
 def archive_of(observation: str) -> Archive:
