@@ -47,12 +47,12 @@ runs use the cache.
 
 These radars work, and none of them needs an account:
 
-| Radar | Where | Example | Good to know |
+| Vehicle / radar | Where | Example | Good to know |
 | --- | --- | --- | --- |
-| SHARAD | Mars | `s_01294501` | |
-| MARSIS | Mars | `e_08700` | No overlay, and `make find` does not list it. The ID is the orbit number |
-| Kaguya | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show |
-| ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice |
+| Mars Reconnaissance Orbiter (MRO) / SHARAD | Mars | `s_01294501` | |
+| Mars Express / MARSIS | Mars | `e_08700` | No overlay, and `make find` does not list it. The ID is the orbit number |
+| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show |
+| DHC-3 Otter airplane / ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice |
 
 ## Your own data
 
