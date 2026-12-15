@@ -14,7 +14,7 @@ A sounding radar looks for layers below the ground. It can tell how far away an 
 direction it came from. An echo from a crater wall to the side can arrive at the same time as one from a buried
 layer, and look like it.
 
-simc works out when the surface alone should echo. If an echo in the radar image is also in the simulation,
+The simulator works out when the surface alone should echo. If an echo in the radar image is also in the simulation,
 the surface explains it. If it is missing from the simulation, it may come from below the ground.
 
 The **timing** of the echoes is physical. Their **brightness** is a rough guide, because the model has no surface
@@ -26,22 +26,23 @@ in the overlay is a reason to look closer, not proof of something buried.
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```sh
-uv tool install git+https://github.com/oconnellj2/clutter-simulator
-simc run s_00552201
+git clone https://github.com/oconnellj2/clutter-simulator
+cd clutter-simulator
+make run s_00552201
 ```
 
-This downloads everything that it needs, simulates the observation in the picture above, and writes images and tables
-to `output/`. The first run downloads about 130 MB of terrain for each map tile that the track crosses. Later runs use
-the cache.
+This installs and downloads everything that it needs, simulates the observation in the picture above, and writes images
+and tables to `output/`. The first run downloads about 130 MB of terrain for each map tile that the track crosses. Later
+runs use the cache.
 
 | Command | What it does |
 | --- | --- |
-| `simc find --near 18.6 226` | Find SHARAD observations near a latitude and east longitude. Also takes `--since` and `--until` |
-| `simc run ID` | Simulate an observation of SHARAD (`s_00552201`), MARSIS (`e_08700`) or Kaguya (`LRS_SWH_RV20_20080620001958`) |
-| `simc CONFIG -n TRACK -d TERRAIN -o FOLDER` | Simulate your own track and terrain |
-| `simc fetch ID` | Only download the inputs. `simc fetch moon` gets the terrain of the Moon (531 MB) |
-| `simc validate ID` | Compare a SHARAD simulation with the one in NASA's archive |
-| `simc cache path\|list\|verify\|clear` | Look after the downloaded files. Set `SIMC_CACHE` to keep them somewhere else |
+| `make find NEAR="18.6 226"` | Find SHARAD observations near a latitude and east longitude. Also takes `SINCE=2007` and `UNTIL=2009` |
+| `make run ID` | Simulate an observation of SHARAD (`s_00552201`), MARSIS (`e_08700`) or Kaguya (`LRS_SWH_RV20_20080620001958`) |
+| `make simulate CONFIG=… TRACK=… TERRAIN=…` | Simulate your own track and terrain |
+| `make fetch ID` | Only download the inputs. `make fetch moon` gets the terrain of the Moon (531 MB) |
+| `make validate ID` | Compare a SHARAD simulation with the one in NASA's archive |
+| `make cache` | List the downloads. Also `make cache verify`, `clear` and `path`. Set `SIMC_CACHE` to move them |
 
 Kaguya IDs are the file names in [JAXA's archive](https://data.darts.isas.jaxa.jp/pub/pds3/sln-l-lrs-5-sndr-ss-high-v2.0/).
 Its images are not focused along the track, so echoes have long tails that the simulation does not show.
@@ -54,7 +55,7 @@ The `.ini` files of simc 1 also work. [`navigation.py`](src/navigation.py) reads
 
 The terrain can be any raster that GDAL reads, if it has a coordinate system. **Its heights must be above the
 ellipsoid of that coordinate system**, not above a geoid or areoid. Track heights must be above the ellipsoid of
-`navsys`. simc cannot detect a mistake here, and it moves every echo.
+`navsys`. The simulator cannot detect a mistake here, and it moves every echo.
 
 ## Outputs
 
@@ -71,16 +72,11 @@ ellipsoid of that coordinate system**, not above a geoid or areoid. Track height
 
 ## Work on the code
 
-```sh
-git clone https://github.com/oconnellj2/clutter-simulator
-cd clutter-simulator
-make setup
-make check
-```
+`make setup` installs the pre-commit hooks, and `make check` runs the same checks as CI. `make` lists every command.
 
-`make setup` installs everything, and `make check` runs the same checks as CI. `make` lists the rest. `uv run simc`
-runs your changed code, or only `simc` if you use [direnv](https://direnv.net). The code in `src/` is installed as the
-Python package `simc`. With [Nix](https://nixos.org), `nix develop` replaces `make setup`.
+The code in `src/` is installed as the Python package `simc`, which also has a command of that name with more options. See
+`uv run simc run --help`. With [Nix](https://nixos.org), `nix develop` loads the tools, and [direnv](https://direnv.net) does so
+when you enter the folder.
 
 ## History and credits
 

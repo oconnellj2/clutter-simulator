@@ -151,7 +151,7 @@ def _find(args: argparse.Namespace) -> bool:
             f"{row.start_longitude:5.1f} to {row.stop_longitude:5.1f} E  {distance}".rstrip()
         )
     shown = min(len(found), args.limit)
-    print(f"{shown} of {len(found):,} observations. Simulate one with: simc run ID", file=sys.stderr)
+    print(f"{shown} of {len(found):,} observations. Simulate one with: make run ID", file=sys.stderr)
     return bool(shown)
 
 
@@ -172,6 +172,8 @@ def _run(args: argparse.Namespace) -> bool:
     pipeline.run(
         settings, track, terrain, args.output, jobs=args.jobs, progress=args.progress, measured=measured
     )
+    picture = "combinedAdj.png" if measured is None else "overlay.png"
+    print(f"Results are in {args.output}/. Start with {track.stem}_{picture}")
     return True
 
 

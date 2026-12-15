@@ -4,11 +4,11 @@
 
 - Merged simc into this repository and rebuilt it on current libraries
 - `overlay.png` shows which echoes in the real radar image the surface explains
-- `simc find` finds SHARAD observations by place and date
+- `make find` finds SHARAD observations by place and date
 - Lunar radar images of Kaguya, from JAXA's archive
 - Simulations run on all CPU cores, about five times as fast and with less memory
-- `simc run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
-- `simc validate ID` compares a simulation with the one in the PDS
+- `make run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
+- `make validate ID` compares a simulation with the one in the PDS
 - 15 config files became `instruments.toml`. Old `.ini` files still work
 - Added tests against the original simc and the PDS, CI, pre-commit hooks, uv, make, Nix and direnv
 - Fixed Mars echoes that arrived 190 m early, because of a wrong reference radius

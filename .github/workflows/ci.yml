@@ -64,4 +64,4 @@ jobs:
         with:
           path: ~/.cache/simc
           key: pds-${{ hashFiles('src/pds.py', 'tests/test_archive.py') }}
-      - run: make validate
+      - run: make test-archive
