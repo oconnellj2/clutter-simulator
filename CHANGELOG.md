@@ -3,17 +3,16 @@
 ## December 2026
 
 - Merged simc into this repository and rebuilt it on current libraries
-- Full SHARAD track (4,719 columns): 46 s to 9 s on a 12-core M2 Pro, or 17 s on one core
-- Peak memory on one core: 2.8 GB, from up to 6.6 GB
+- Simulations run on all CPU cores, about five times as fast and with less memory
 - `simc run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
 - `simc validate ID` compares a simulation with the one in the PDS
 - 15 config files became `instruments.toml`. Old `.ini` files still work
-- Added tests against the original simc and the PDS, CI, pre-commit hooks, uv, make and Nix
+- Added tests against the original simc and the PDS, CI, pre-commit hooks, uv, make, Nix and direnv
 - Fixed Mars echoes that arrived 190 m early, because of a wrong reference radius
 - Fixed the HDF5 facet export, which wrote zeros
 - Fixed swapped nadir coordinates on EPSG:4326 terrain, and facets lost at terrain edges
 - Fixed `demInterp` running out of memory on terrain in degrees
-- Config files can no longer run Python code
+- Track formats are chosen from a fixed list of readers, instead of evaluating the name in the config file
 - Removed scripts and settings that only worked on lab computers
 
 ## 2024 to August 2026

@@ -45,7 +45,8 @@ nix run github:oconnellj2/clutter-simulator -- run s_00168901
 
 ## Commands
 
-Type `uv run` before each of these, or activate `.venv` first.
+`make run` is a shortcut for the first of these. To type `simc` yourself, allow [direnv](https://direnv.net) in this
+folder once with `direnv allow`, or run `source .venv/bin/activate` after `make setup`.
 
 | Command | What it does |
 | --- | --- |
@@ -89,6 +90,7 @@ The code in `src/` is installed as the Python package `simc`. `make` lists the c
 | --- | --- |
 | uv | Installs Python and the exact packages in `uv.lock`, and runs every tool |
 | make | Names the commands. The pre-commit hooks, CI and Nix call the same ones |
+| direnv | Optional. Loads the tools when you enter the folder, from Nix if you have it and otherwise from uv |
 | Nix | Optional. `nix develop` opens a shell with everything in `uv.lock`. `make nix` builds and tests it in a sandbox |
 
 CI runs the hooks and tests on Linux and macOS with Python 3.13 and 3.14, the Nix build, and the comparison with the
