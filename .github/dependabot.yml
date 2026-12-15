@@ -7,6 +7,8 @@ updates:
     # Gives time for a compromised release to be found.
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: setuptools # only builds the package, and any version since 80 will do
     groups:
       python:
         patterns: ['*']

@@ -4,6 +4,7 @@ Every radar has its own format. Each reader here turns one of them into Position
 write a reader and add it to READERS.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -20,6 +21,17 @@ C = 299792458
 SHARAD_DT = 37.5e-9
 SHARAD_DATUM = 1800 * SHARAD_DT  # the datum sits at sample 1800 of a SHARAD radargram
 
+MOON = "+proj=longlat +R=1737400 +no_defs"
+KAGUYA_RECORD = np.dtype(
+    {
+        "names": ["delay", "latitude", "longitude", "altitude"],
+        "formats": ["<f4"] * 4,
+        "offsets": [23, 29, 33, 37],
+        "itemsize": 41,
+    }
+)
+KAGUYA_DT = 6.25e6 / 2048 / 1e10  # seconds in a row: 2048 points at 6.25 MHz, of a sweep of 10 kHz per us
+
 type Floats = NDArray[np.float64]
 
 
@@ -33,6 +45,17 @@ class Positions:
 
     xyz: Floats  # (columns, 3), meters
     datum: Floats  # (columns,), seconds
+
+
+def kaguya_columns(path: Path) -> int:
+    """Look up the number of columns of a Kaguya radar image.
+
+    It is only in the label, the .lbl file next to the image.
+    """
+    found = re.search(r"LINE_SAMPLES\s*=\s*(\d+)", path.with_suffix(".lbl").read_text(encoding="ascii"))
+    if not found:
+        raise ValueError(f"The label of {path} does not give LINE_SAMPLES")
+    return int(found[1])
 
 
 def geocentric(crs: pyproj.CRS) -> pyproj.CRS:
@@ -113,6 +136,37 @@ def _marsis(path: Path, _navsys: str) -> Positions:
     return Positions(position, 2 * (radius - ellipsoid) / C - 256 / 1.4e6)
 
 
+def _kaguya(path: Path, _navsys: str) -> Positions:
+    """Read a track from a radar image of Kaguya, the Japanese lunar orbiter.
+
+    The label does not say at which height the image starts. It is the highest altitude minus the shortest
+    delay, which fits the surface echoes of the files tested. The number of rows follows from the same rule,
+    so it is checked here. Broken records have no altitude, and get positions in between their neighbors.
+
+    The strongest echoes come about 5 rows (200 m) later than the ground in the simulation. The cause is unknown.
+    """
+    records = np.fromfile(path, KAGUYA_RECORD, count=kaguya_columns(path))
+    longitude = records["longitude"].astype(np.float64)
+    altitude, delay = records["altitude"] * 1000.0, records["delay"] * 1e-6 * C / 2
+    good = (altitude > 0) & (delay > 1)
+    if not good.any():
+        raise ValueError(f"{path} has no altitudes")
+    start = altitude[good].max() - delay[good].min()
+    rows = path.stat().st_size / len(records) - KAGUYA_RECORD.itemsize
+    expected = 1024 + (start - (altitude - delay)[good].min()) / (KAGUYA_DT * C / 2)
+    if abs(rows - expected) > 2:
+        raise ValueError(f"{path} has {rows:.0f} rows instead of {expected:.0f}, so its heights are unknown")
+    column = np.arange(len(records))
+    altitude = np.interp(column, column[good], altitude[good])
+    position = _to_xyz(
+        MOON,
+        np.interp(column, column[good], np.unwrap(longitude[good], period=360)),
+        np.interp(column, column[good], records["latitude"][good]),
+        altitude,
+    )
+    return Positions(position, 2 * (altitude - start) / C)
+
+
 def _fixed_height(path: Path, _navsys: str, *, height: float, samples: int) -> Positions:
     """Read Cartesian positions of an orbit at constant height.
 
@@ -189,6 +243,7 @@ READERS: dict[str, Reader] = {
     "GetNav_FPBgeom_PDS": partial(_sharad, areoid=3396000),
     "GetNav_QDAetm": _sharad_qda,
     "GetNav_MARSIS": _marsis,
+    "kaguya": _kaguya,
     "GetNav_LRS": partial(_fixed_height, height=30000, samples=2400),
     "GetNav_ARISE": partial(_fixed_height, height=500000, samples=1800),
     "GetNav_MatisseEuropa": partial(_fixed_height, height=50000, samples=2400),

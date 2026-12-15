@@ -7,7 +7,7 @@ name = "simc"
 version = "2.0.0.dev0"
 description = "Surface clutter simulation for planetary sounding radars"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.15" # h5py has no prebuilt package for 3.15 yet, and uv would pick it
 license = "MIT"
 license-files = ["LICENSE.txt"]
 authors = [
@@ -16,7 +16,7 @@ authors = [
     { name = "Roberto Aguilar" },
     { name = "Brandon S. Tober" },
 ]
-keywords = ["clutter", "Mars", "MARSIS", "planetary science", "radar", "SHARAD", "simulation"]
+keywords = ["clutter", "Mars", "Kaguya", "MARSIS", "Moon", "planetary science", "radar", "SHARAD", "simulation"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -39,7 +39,6 @@ dependencies = [
     "rasterio>=1.4.2",
     "requests>=2.32.4",
     "scipy>=1.14.1",
-    "tqdm>=4.66.3",
 ]
 
 [tool.setuptools]
@@ -56,7 +55,7 @@ Changelog = "https://github.com/oconnellj2/clutter-simulator/blob/main/CHANGELOG
 Upstream = "https://github.com/lpl-tapir/simc"
 
 [dependency-groups]
-dev = ["mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-requests", "types-tqdm"]
+dev = ["mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-requests"]
 
 [tool.ruff]
 line-length = 110

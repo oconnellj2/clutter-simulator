@@ -28,6 +28,36 @@ def test_marsis_record(tmp_path):
     np.testing.assert_allclose(result.datum, 2 * heights / C - 256 / 1.4e6)
 
 
+def kaguya_file(folder, altitude, delay, extra_rows=0):
+    """Write an image and a label like those of JAXA, with altitudes in km and delays in microseconds."""
+    records = np.zeros(len(altitude), navigation.KAGUYA_RECORD)
+    records["altitude"], records["delay"] = altitude, delay
+    records["latitude"], records["longitude"] = np.linspace(0, 1, len(altitude)), 359.9
+    good = records["altitude"] > 0
+    heights = records["altitude"][good] - records["delay"][good] * C / 2e9
+    start = records["altitude"][good].max() - records["delay"][good].min() * C / 2e9
+    rows = 1024 + round((start - heights.min()) * 1000 / (navigation.KAGUYA_DT * C / 2)) + extra_rows
+    (folder / "track.img").write_bytes(records.tobytes() + bytes(rows * len(altitude)))
+    (folder / "track.lbl").write_text(f"OBJECT = IMAGE\n  LINE_SAMPLES = {len(altitude)}\n")
+    return folder / "track.img"
+
+
+def test_kaguya_keeps_heights_on_the_same_row(tmp_path):
+    """The delay changes on the way, and one record is broken."""
+    path = kaguya_file(tmp_path, [100, 101, 0, 103, 104], [600, 600, 0, 640, 640])
+    result = navigation.read("kaguya", path, "")
+    altitude = np.linalg.norm(result.xyz, axis=1) - 1737400
+    np.testing.assert_allclose(altitude, [100000, 101000, 102000, 103000, 104000], atol=0.1)
+    start = altitude - result.datum * C / 2
+    np.testing.assert_allclose(start, 104000 - 600e-6 * C / 2, atol=0.1)
+
+
+def test_kaguya_file_with_unknown_heights_is_refused(tmp_path):
+    path = kaguya_file(tmp_path, [100, 101, 102], [600, 600, 600], extra_rows=40)
+    with pytest.raises(ValueError, match="heights are unknown"):
+        navigation.read("kaguya", path, "")
+
+
 def test_sharad_with_a_fixed_areoid(mars):
     table = np.loadtxt(mars.track, delimiter=",", usecols=(2, 3, 4, 5))
     own = navigation.read("GetNav_FPBgeom", mars.track, "")

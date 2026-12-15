@@ -13,18 +13,30 @@ from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
-from tqdm import tqdm
+import numpy as np
 
 from . import __version__, navigation
-from .config import Config
+from .config import BODIES, Body, Config
 from .output import FacetWriter, ProductWriter
 from .products import EchoMapGrid, Products
-from .simulator import Echoes, Simulator, Track
+from .progress import Progress
+from .simulator import Echoes, Floats, Simulator, Track
 from .terrain import TerrainFile, TerrainWindow
 
 log = logging.getLogger(__name__)
 
 PIECE = 64  # positions that one process simulates at a time
+
+
+def _heights(points: Floats, body: Body) -> Floats:
+    """Measure about how high Cartesian points are above the ellipsoid of a body.
+
+    Good enough for the progress display. The tables use the exact conversion of output.to_lonlat().
+    """
+    radius = np.linalg.norm(points, axis=0)
+    sine = points[2] / radius
+    heights: Floats = radius - body.a * body.b / np.sqrt(body.b**2 * (1 - sine**2) + body.a**2 * sine**2)
+    return heights
 
 
 def simulate(
@@ -61,12 +73,14 @@ def run(
     output_folder: str | Path,
     *,
     jobs: int | None = None,
-    progress: bool = False,
+    progress: bool | None = False,
+    measured: Floats | None = None,
 ) -> Products:
     """Simulate a track file over a terrain file, and write the results.
 
     Uses one process for each CPU core unless jobs says otherwise. Also writes a log with the settings, and
-    warns about echoes after the recorded time. Returns the products for further use.
+    warns about echoes after the recorded time. Give the measured radar image, as power, to lay the simulation
+    over it. Returns the products for further use.
     """
     start = time.perf_counter()
     folder = Path(output_folder)
@@ -79,13 +93,14 @@ def run(
     if config.outputs.echo_map_georeferenced:
         ground = EchoMapGrid.over(raster, raster.window(track.footprint(config.grid)))
     pieces = [track.piece(slice(i, i + PIECE)) for i in range(0, len(track), PIECE)]
+    body = BODIES[config.radar.body]
     jobs = min(jobs or os.process_cpu_count() or 1, len(pieces))
 
     products = Products.empty(config, len(track), ground)
     late = start_position = 0
     serial = config.outputs.facets or jobs == 1
     with (
-        tqdm(total=len(track), unit="column", disable=not progress) as bar,
+        Progress(Path(track_path).stem, len(track), "columns", enabled=progress) as bar,
         FacetWriter(config, track, prefix) as facets,
         nullcontext() if serial else ProcessPoolExecutor(jobs, multiprocessing.get_context("spawn")) as pool,
     ):
@@ -95,8 +110,8 @@ def run(
             products.insert(start_position, part)
             late += count
             start_position += part.left.shape[1]
-            bar.update(part.left.shape[1])
-    ProductWriter(config, track, prefix).save(products, ground)
+            bar.update(part.left.shape[1], _heights(part.nadir, body))
+    ProductWriter(config, track, prefix).save(products, ground, measured)
 
     seconds = time.perf_counter() - start
     lines = [

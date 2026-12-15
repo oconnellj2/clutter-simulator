@@ -9,7 +9,7 @@ import pytest
 import rasterio
 from affine import Affine
 
-from simc import cli, pds
+from simc import cache, cli, pds
 
 ID = "s_00168901"
 
@@ -39,6 +39,7 @@ def cached(mars, tmp_path, monkeypatch):
         return path
 
     monkeypatch.setattr(pds, "mola", terrain)
+    monkeypatch.setattr(pds.Observation, "radar_image", lambda _: np.full((3600, 80), 1e-5))
     return folder
 
 
@@ -47,6 +48,18 @@ def test_run_writes_the_outputs_of_the_instrument(tmp_path):
     assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1"]) == 0
     names = {path.name.removeprefix(f"{ID}_geom_") for path in (tmp_path / "out").iterdir()}
     assert {"combined.img", "combinedAdj.png", "echomap.tif", "nadir.csv", "firstReturn.csv"} <= names
+    assert "overlay.png" in names
+
+
+@pytest.mark.usefixtures("cached")
+def test_run_works_without_the_radar_image(tmp_path, monkeypatch, caplog):
+    def missing(_):
+        raise cache.DataError("radar image does not exist")
+
+    monkeypatch.setattr(pds.Observation, "radar_image", missing)
+    assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1"]) == 0
+    assert "No overlay: radar image does not exist" in caplog.text
+    assert not list((tmp_path / "out").glob("*overlay*"))
 
 
 def test_fetch_names_the_files(cached, capsys):

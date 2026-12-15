@@ -14,10 +14,11 @@ from pathlib import Path
 import platformdirs
 import requests
 from requests.adapters import HTTPAdapter
-from tqdm import tqdm
 from urllib3 import Retry
 
-FOLDERS = ("sharad", "marsis", "simulations", "mola", "lola")
+from .progress import Progress
+
+FOLDERS = ("sharad", "marsis", "kaguya", "simulations", "mola", "lola")
 
 
 class DataError(RuntimeError):
@@ -76,7 +77,7 @@ def fetch(url: str, folder: str, *, sha256: str | None = None) -> Path:
                 size = int(reply.headers.get("Content-Length", 0))
                 with (
                     part.open("wb") as file,
-                    tqdm(total=size, unit="B", unit_scale=True, desc=name, disable=None) as bar,
+                    Progress(name, size, "B") as bar,
                 ):
                     for chunk in reply.iter_content(1 << 20):
                         file.write(chunk)

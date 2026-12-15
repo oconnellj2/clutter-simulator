@@ -1,7 +1,7 @@
 """Run simc from the command line.
 
 There are two forms. "simc CONFIG -n TRACK ..." simulates files of your own, as in simc 1. "simc run ID" and
-the other commands work with observations in NASA's archive.
+the other commands work with observations in the archives of NASA and JAXA.
 """
 
 import argparse
@@ -9,14 +9,25 @@ import dataclasses
 import logging
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import __version__, cache, config, pds, pipeline, validation
+from . import __version__, cache, config, pds, pipeline, search, validation
 
-COMMANDS = ("run", "fetch", "validate", "cache")
+COMMANDS = ("find", "run", "fetch", "validate", "cache")
+
+log = logging.getLogger(__name__)
+
+
+def _date(text: str) -> datetime:
+    """Read a date that can leave out the month or the day.
+
+    Missing parts become the first month or day.
+    """
+    return datetime.fromisoformat(text + "-01" * (2 - text.count("-")))
 
 
 def _add_run_options(parser: argparse.ArgumentParser) -> None:
@@ -25,7 +36,12 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
     They change how the simulation runs, and never its result.
     """
     parser.add_argument("-j", "--jobs", type=int, help="number of processes (default: one per CPU core)")
-    parser.add_argument("-p", "--progress", action="store_true", help="show a progress bar")
+    parser.add_argument(
+        "-p",
+        "--progress",
+        action=argparse.BooleanOptionalAction,
+        help="show the progress (default: if this is a terminal)",
+    )
 
 
 def _simulate_parser() -> argparse.ArgumentParser:
@@ -48,17 +64,25 @@ def _simulate_parser() -> argparse.ArgumentParser:
 
 
 def _command_parser() -> argparse.ArgumentParser:
-    """Describe the named commands: run, fetch, validate and cache.
+    """Describe the named commands: find, run, fetch, validate and cache.
 
     main() only uses this parser if the first argument is one of COMMANDS.
     """
     parser = argparse.ArgumentParser(prog="simc")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    run = commands.add_parser("run", help="simulate a SHARAD or MARSIS observation with data from the PDS")
-    run.add_argument("observation", help="ID such as s_00168901 (SHARAD) or e_08700 (MARSIS)")
+    find = commands.add_parser("find", help="find SHARAD observations by place and date")
+    find.add_argument("--near", nargs=2, type=float, metavar=("LAT", "LON"), help="place, in degrees east")
+    find.add_argument("--within", type=float, default=25, metavar="KM", help="default: %(default)s km")
+    find.add_argument("--since", type=_date, metavar="DATE", help="first day, as 2007, 2007-05 or 2007-05-01")
+    find.add_argument("--until", type=_date, metavar="DATE", help="the day after the last")
+    find.add_argument("-n", "--limit", type=int, default=20, help="most to show (default: %(default)s)")
+
+    run = commands.add_parser("run", help="simulate an observation, and download what it needs")
+    run.add_argument("observation", help="ID from SHARAD, MARSIS or Kaguya, such as s_00168901")
     run.add_argument("-c", "--config", help="settings file, or the name of an instrument")
     run.add_argument("-o", "--output", default="output", help="output folder (default: %(default)s)")
+    run.add_argument("--no-overlay", action="store_true", help="skip the comparison with the radar image")
     _add_run_options(run)
 
     fetch = commands.add_parser("fetch", help="download the input data of observations, or the lunar terrain")
@@ -111,6 +135,46 @@ def _validate(args: argparse.Namespace) -> bool:
     return passed
 
 
+def _find(args: argparse.Namespace) -> bool:
+    """Print the observations near a place or in a period.
+
+    Returns False if there are none.
+    """
+    if args.near and not (-90 <= args.near[0] <= 90 and -360 <= args.near[1] <= 360):
+        raise ValueError("--near needs a latitude from -90 to 90 and then an east longitude")
+    found = search.find(args.near, args.within, args.since, args.until)
+    for row in found.head(args.limit).itertuples():
+        distance = f"{row.distance:6.1f} km away" if args.near else ""
+        print(
+            f"{row.id}  {row.start:%Y-%m-%d %H:%M}  "
+            f"{row.start_latitude:6.1f} to {row.stop_latitude:5.1f} N  "
+            f"{row.start_longitude:5.1f} to {row.stop_longitude:5.1f} E  {distance}".rstrip()
+        )
+    shown = min(len(found), args.limit)
+    print(f"{shown} of {len(found):,} observations. Simulate one with: simc run ID", file=sys.stderr)
+    return bool(shown)
+
+
+def _run(args: argparse.Namespace) -> bool:
+    """Simulate an observation from an archive.
+
+    Without its radar image there is no overlay, but the simulation still runs.
+    """
+    observation = pds.Observation(args.observation)
+    settings = config.load(args.config or observation.config)
+    track, terrain = _inputs(observation, settings)
+    measured = None
+    if not args.no_overlay:
+        try:
+            measured = observation.radar_image()
+        except cache.DataError as error:
+            log.warning("No overlay: %s", error)
+    pipeline.run(
+        settings, track, terrain, args.output, jobs=args.jobs, progress=args.progress, measured=measured
+    )
+    return True
+
+
 def _cache(action: str) -> bool:
     """Show, check or empty the cache.
 
@@ -139,23 +203,20 @@ def _command(args: argparse.Namespace) -> bool:
 
     Returns False if it ran but found a problem, such as a simulation that does not match.
     """
+    if args.command == "find":
+        return _find(args)
+    if args.command == "run":
+        return _run(args)
     if args.command == "validate":
         return _validate(args)
     if args.command == "cache":
         return _cache(args.action)
-    if args.command == "fetch":
-        for what in args.what:
-            if what == "moon":
-                print(pds.lola())
-            else:
-                observation = pds.Observation(what)
-                print(*_inputs(observation, config.load(observation.config)), sep="\n")
-        return True
-    observation = pds.Observation(args.observation)
-    settings = config.load(args.config or observation.config)
-    pipeline.run(
-        settings, *_inputs(observation, settings), args.output, jobs=args.jobs, progress=args.progress
-    )
+    for what in args.what:
+        if what == "moon":
+            print(pds.lola())
+        else:
+            observation = pds.Observation(what)
+            print(*_inputs(observation, config.load(observation.config)), sep="\n")
     return True
 
 

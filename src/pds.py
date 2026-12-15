@@ -1,6 +1,7 @@
-"""Find tracks, radar images and terrain in NASA's Planetary Data System (PDS).
+"""Find tracks, radar images and terrain in public archives.
 
-All files come from its Geosciences Node. Terrain arrives as separate tiles, and small .vrt files join them
+Files for Mars and the terrain come from the Geosciences Node of NASA's Planetary Data System (PDS), and the
+lunar radar images from JAXA. Terrain arrives as separate tiles, and small .vrt files join them
 into one global map.
 """
 
@@ -10,7 +11,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pyproj
+from numpy.typing import NDArray
 
 from . import navigation
 from .cache import DataError, cache_folder, fetch, write_atomically
@@ -19,7 +22,12 @@ PDS = "https://pds-geosciences.wustl.edu"
 RADARGRAMS = f"{PDS}/mro/mro-m-sharad-5-radargram-v2/mrosh_2101/data"
 SIMULATIONS = f"{PDS}/mro/urn-nasa-pds-mro_sharad_simulations/data"
 MOLA = f"{PDS}/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg128"
+KAGUYA = "https://data.darts.isas.jaxa.jp/pub/pds3/sln-l-lrs-5-sndr-ss-high-v2.0"
 LOLA = f"{PDS}/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/cylindrical/img"
+
+KAGUYA_DECIBELS = 115.3 / 255  # per gray level, from the labels
+
+type Floats = NDArray[np.float64]
 
 # SHA-256 of the MOLA radius tiles, recorded on 2026-12-15.
 MOLA_CHECKSUMS = {
@@ -54,37 +62,38 @@ MARSIS_VOLUMES = (
 )
 
 
+INSTRUMENTS = {
+    "sharad": re.compile(r"s_\d{8}"),
+    "marsis": re.compile(r"e_\d{5}"),
+    "kaguya": re.compile(r"LRS_SWH_RV20_\d{14}"),
+}
+
+
 @dataclass(frozen=True)
 class Observation:
     """A radar observation, named by its archive ID.
 
     A SHARAD ID such as s_00168901 is the orbit number (001689) and the number of the observation in that
-    orbit (01). A MARSIS ID such as e_08700 is only the orbit number.
+    orbit (01). A MARSIS ID such as e_08700 is only the orbit number. A Kaguya ID such as
+    LRS_SWH_RV20_20071220011059 ends in the start time.
     """
 
     id: str
 
     def __post_init__(self) -> None:
-        if not re.fullmatch(r"s_\d{8}|e_\d{5}", self.id):
+        if not any(pattern.fullmatch(self.id) for pattern in INSTRUMENTS.values()):
             raise DataError(
-                f"{self.id!r} is not an observation ID like s_00168901 (SHARAD) or e_08700 (MARSIS)"
+                f"{self.id!r} is not an observation ID like s_00168901 (SHARAD), e_08700 (MARSIS) or "
+                "LRS_SWH_RV20_20071220011059 (Kaguya)"
             )
 
     @property
-    def is_sharad(self) -> bool:
-        """Whether SHARAD made the observation.
+    def instrument(self) -> str:
+        """The radar that made the observation.
 
-        All others are from MARSIS.
+        One of the keys of INSTRUMENTS.
         """
-        return self.id.startswith("s_")
-
-    @property
-    def orbit(self) -> int:
-        """The orbit number.
-
-        It counts the orbits of Mars Reconnaissance Orbiter for SHARAD, and of Mars Express for MARSIS.
-        """
-        return int(self.id[2:8] if self.is_sharad else self.id[2:])
+        return next(name for name, pattern in INSTRUMENTS.items() if pattern.fullmatch(self.id))
 
     @property
     def config(self) -> str:
@@ -92,7 +101,7 @@ class Observation:
 
         See instruments.toml for its settings.
         """
-        return "sharad_fpb" if self.is_sharad else "marsis"
+        return {"sharad": "sharad_fpb"}.get(self.instrument, self.instrument)
 
     @property
     def _folder(self) -> str:
@@ -107,27 +116,42 @@ class Observation:
 
         Raises DataError for MARSIS orbits after the last archive volume that simc knows.
         """
-        if self.is_sharad:
+        if self.instrument == "sharad":
             return fetch(f"{RADARGRAMS}/geom/{self._folder}/{self.id}_geom.tab", "sharad")
+        if self.instrument == "kaguya":
+            base = f"{KAGUYA}/{self.id[13:21]}/data/{self.id}"
+            fetch(f"{base}.lbl", "kaguya")
+            return fetch(f"{base}.img", "kaguya")
+        orbit = int(self.id[2:])
         for last, volume in MARSIS_VOLUMES:
-            if self.orbit <= last:
+            if orbit <= last:
                 name = f"{self.id}_ss3_trk_cmp_m_g.dat"
-                return fetch(f"{PDS}/mex/{volume}/data/edr{self.orbit // 10:04d}x/{name}", "marsis")
+                return fetch(f"{PDS}/mex/{volume}/data/edr{orbit // 10:04d}x/{name}", "marsis")
         raise DataError(f"The PDS volumes that simc knows end at orbit {MARSIS_VOLUMES[-1][0]}")
 
-    def radargram(self) -> Path:
-        """Download the real radar image of a SHARAD observation.
+    def radar_image(self) -> Floats | None:
+        """Download the real radar image, as power with one row for each sample.
 
-        The file holds 32-bit floats, with 3600 rows and one column for each position of the track.
+        The power has no absolute unit. Returns None for MARSIS, because the archive has no ready images of
+        it.
         """
-        return fetch(f"{RADARGRAMS}/rgram/{self._folder}/{self.id}_rgram.img", "sharad")
+        if self.instrument == "sharad":
+            path = fetch(f"{RADARGRAMS}/rgram/{self._folder}/{self.id}_rgram.img", "sharad")
+            return np.fromfile(path, "<f4").reshape(3600, -1).astype(np.float64)
+        if self.instrument == "kaguya":
+            path = self.track()
+            columns = navigation.kaguya_columns(path)
+            pixels = np.fromfile(path, "u1", offset=columns * navigation.KAGUYA_RECORD.itemsize)
+            image: Floats = 10 ** ((255.0 - pixels.reshape(-1, columns)) * KAGUYA_DECIBELS / 10)
+            return image
+        return None
 
     def archived_simulation(self) -> tuple[Path, Path]:
         """Download NASA's clutter simulation of a SHARAD observation.
 
         Returns the image, and the table with the positions of the first and nadir echoes.
         """
-        if not self.is_sharad:
+        if self.instrument != "sharad":
             raise DataError("The PDS only has clutter simulations of SHARAD observations")
         base = f"{SIMULATIONS}/{self._folder}/{self.id}/{self.id}"
         return fetch(f"{base}_sim.img", "simulations"), fetch(f"{base}_rtrn.csv", "simulations")
@@ -135,10 +159,12 @@ class Observation:
     def terrain(
         self, reader: str, coordinate_system: str, reach: float, *, like_archive: bool = False
     ) -> Path:
-        """Download the Mars terrain along the track.
+        """Download the terrain along the track.
 
         Reach is how far to both sides the simulation looks, in meters. See mola() for like_archive.
         """
+        if self.instrument == "kaguya":
+            return lola()
         position = navigation.read(reader, self.track(), coordinate_system).xyz
         to_degrees = pyproj.Transformer.from_crs(
             "+proj=geocent +R=3396000 +no_defs", "+proj=longlat +R=3396000 +no_defs", always_xy=True
@@ -147,9 +173,18 @@ class Observation:
         return mola(zip(latitude, longitude, strict=True), reach, like_archive=like_archive)
 
 
+def sharad_index() -> Path:
+    """Download the list of all SHARAD observations.
+
+    It is a table without a header. The label in the same archive folder describes the columns.
+    """
+    return fetch(f"{RADARGRAMS.removesuffix('data')}index/index.tab", "sharad")
+
+
 ROWS, COLUMNS = 5632, 11520  # pixels in a MOLA tile, 44 by 90 degrees
-# How far the terrain of the PDS simulations lies east and south of the MOLA label, in pixels.
-# Measured from their nadir heights. The cause is unknown, and the USGS mosaic agrees with the label.
+# How far the terrain of the PDS simulations lies east and south of the MOLA label, in pixels, measured from
+# their nadir heights. The cause is unknown. Real SHARAD echoes of steep ground fit the label better, on 15 of
+# 16 tracks, and the USGS mosaic agrees with it too. So this is only used to compare with those simulations.
 ARCHIVE_PLACEMENT = (2, 0.5)
 TILE_ROWS = ("88n", "44n", "00n", "44s")
 

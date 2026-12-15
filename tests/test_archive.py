@@ -8,7 +8,7 @@ import pytest
 import rasterio
 from affine import Affine
 
-from simc import cli, pipeline, validation
+from simc import cli, pds, pipeline, validation
 from simc.pds import ARCHIVE_PLACEMENT
 
 
@@ -71,3 +71,15 @@ def test_comparison_notices_a_wrong_simulation(results, change):
 def test_whole_observation_matches_the_archive(observation, capsys):
     status = cli.main(["validate", observation])
     assert status == 0, capsys.readouterr().out
+
+
+@pytest.mark.network
+def test_kaguya_sees_the_simulated_surface(tmp_path):
+    """The strongest echo of a smooth lunar plain has to be where the simulation has the ground."""
+    name = "LRS_SWH_RV20_20080620001958"
+    assert cli.main(["run", name, "--no-overlay", "-o", str(tmp_path)]) == 0
+    # The plain comes after column 6439, where the radar changes its delay.
+    plain = slice(8000, 12000)
+    expected = pd.read_csv(tmp_path / f"{name}_nadir.csv")["sample"][plain]
+    measured = pds.Observation(name).radar_image()[:, plain].argmax(axis=0)
+    assert np.median(np.abs(measured - expected)) < 5

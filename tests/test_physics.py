@@ -8,7 +8,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_bounds
 
-from simc import pipeline
+from simc import overlay, pipeline
 from simc.config import BODIES, Config, GridConfig, OutputConfig, RadarConfig, TrackConfig
 from simc.navigation import Positions
 from simc.simulator import Simulator, Track
@@ -178,3 +178,18 @@ def test_repeated_positions_repeat_the_column(tmp_path):
     expected_row = int(2 * ALTITUDE / C / RADAR.sample_time)
     first_rows = (products.combined > 0).argmax(axis=0)
     assert np.abs(first_rows - expected_row).max() <= 1
+
+
+def test_level_ground_formula_matches_the_simulator(tmp_path):
+    """The overlay compares with a formula, which has to fall off with time like the facets do."""
+    raster = make_raster(tmp_path / "flat.tif", "moon", np.zeros((400, 400)))
+    track = make_track("moon")
+    echoes = echoes_over(raster, track, "moon")
+    height, radius = np.array([float(ALTITUDE)]), np.array([BODIES["moon"].a])
+    nadir = 2 * height / C / RADAR.sample_time
+    formula = overlay.level_ground(RADAR.samples, nadir, height, radius, RADAR)[:, 0]
+    edges = np.arange(int(nadir[0]) + 10, int(nadir[0]) + 260, 50)
+    sample = 2 * echoes.range / C / RADAR.sample_time
+    simulated = np.histogram(sample, edges, weights=echoes.power)[0]
+    ratio = simulated / np.add.reduceat(formula[: edges[-1]], edges[:-1])
+    np.testing.assert_allclose(ratio / ratio.mean(), 1, atol=0.1)

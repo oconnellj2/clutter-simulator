@@ -16,6 +16,7 @@ import scipy.ndimage
 from numpy.typing import NDArray
 from PIL import Image
 
+from . import overlay
 from .config import BODIES, Config
 from .contrast import CONTRAST_CURVE
 from .products import EchoMapGrid, Products
@@ -88,10 +89,10 @@ class ProductWriter:
         """
         return Path(self.prefix + name)
 
-    def save(self, products: Products, ground: EchoMapGrid | None) -> None:
+    def save(self, products: Products, ground: EchoMapGrid | None, measured: Floats | None = None) -> None:
         """Write all products.
 
-        The georeferenced map is only written if there is a grid for it.
+        The georeferenced map needs a grid, and the overlay a measured radar image.
         """
         outputs, column = self.config.outputs, self.track.column
         combined = products.combined[:, column]
@@ -109,14 +110,7 @@ class ProductWriter:
             self._save_locations("firstReturn.csv", first)
         if outputs.nadir_table:
             self._save_locations("nadir.csv", nadir)
-        if outputs.combined_adjusted or outputs.combined_colored:
-            adjusted = CONTRAST_CURVE[_scaled(combined).astype(np.uint8)] * 255
-            if outputs.combined_adjusted:
-                self._save_adjusted(adjusted, first, nadir)
-            if outputs.combined_colored:
-                only_sides = (combined != 0) & (products.center[:, column] == 0)
-                dimmed = np.where(only_sides, adjusted, adjusted * 0.4)
-                _save_image(self.path("combinedColored.png"), dimmed, adjusted, dimmed)
+        self._save_contrast(products, combined)
 
         if outputs.echo_map:
             _save_image(self.path("echomap.png"), _scaled(products.echo_map[:, column]))
@@ -124,6 +118,34 @@ class ProductWriter:
             self._save_square_echo_map(products)
         if ground:
             self._save_ground(products, ground)
+        if measured is not None:
+            self._save_overlay(measured, combined, nadir)
+
+    def _save_contrast(self, products: Products, combined: Floats) -> None:
+        """Write the images with more contrast, if the settings ask for them.
+
+        The colored one shows echoes from the middle of the swath in green and those from its sides in gray.
+        """
+        outputs, column = self.config.outputs, self.track.column
+        adjusted = CONTRAST_CURVE[_scaled(combined).astype(np.uint8)] * 255
+        if outputs.combined_adjusted:
+            self._save_adjusted(adjusted, products.first[:, column], products.nadir[:, column])
+        if outputs.combined_colored:
+            only_sides = (combined != 0) & (products.center[:, column] == 0)
+            dimmed = np.where(only_sides, adjusted, adjusted * 0.4)
+            _save_image(self.path("combinedColored.png"), dimmed, adjusted, dimmed)
+
+    def _save_overlay(self, measured: Floats, combined: Floats, nadir: Floats) -> None:
+        """Write the measured radar image, colored by what the surface explains.
+
+        Both images need the same columns. The rows have to start at the same time, but can end differently.
+        """
+        if measured.shape[1] != combined.shape[1]:
+            raise ValueError(f"The radar image has {measured.shape[1]} columns, not {combined.shape[1]}")
+        height = np.linalg.norm(self.position.T - nadir, axis=0)
+        radius = np.linalg.norm(nadir, axis=0)
+        path = self.path("overlay.png")
+        overlay.save(path, measured, combined, self._samples(nadir), height, radius, self.config.radar)
 
     def _samples(self, points: Floats) -> Floats:
         """Find the image row of an echo from each Cartesian point.

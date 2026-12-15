@@ -1,9 +1,11 @@
 """Downloads and the cache, with a web server on this computer in place of the PDS."""
 
 import functools
+import hashlib
 import http.server
 import threading
 
+import numpy as np
 import pytest
 
 from simc import cache as simc_cache
@@ -72,9 +74,10 @@ def test_clear_keeps_other_files(cache, server):
     assert [path.name for path in cache.iterdir()] == ["mine.txt"]
 
 
-def test_observation_id_holds_the_orbit():
-    assert pds.Observation("s_00168901").orbit == 1689
-    assert pds.Observation("e_08700").orbit == 8700
+def test_observation_id_tells_the_instrument():
+    assert pds.Observation("s_00168901").instrument == "sharad"
+    assert pds.Observation("e_08700").instrument == "marsis"
+    assert pds.Observation("LRS_SWH_RV20_20071220011059").instrument == "kaguya"
 
 
 @pytest.mark.parametrize("name", ["s_168901", "S_00168901", "s_00168901/../x", "e_8700", ""])
@@ -97,3 +100,33 @@ def test_bad_observation_id_is_refused(name):
 )
 def test_terrain_tiles_cover_the_track(points, expected):
     assert pds.mola_tiles(points, reach=45000) == {f"megr{name}hb" for name in expected}
+
+
+def cached(folder, name, content):
+    """Put a file in the cache as if it had been downloaded."""
+    path = simc_cache.cache_folder() / folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    path.with_name(name + ".sha256").write_text(hashlib.sha256(content).hexdigest())
+
+
+def test_sharad_radar_image(tmp_path, monkeypatch):
+    monkeypatch.setenv("SIMC_CACHE", str(tmp_path))
+    cached("sharad", "s_00168901_rgram.img", np.arange(7200, dtype="<f4").tobytes())
+    image = pds.Observation("s_00168901").radar_image()
+    assert image.shape == (3600, 2)
+    assert list(image[1]) == [2, 3]
+
+
+def test_kaguya_radar_image_is_power(tmp_path, monkeypatch):
+    """Gray level 255 is the weakest echo, and 115.3 decibels below gray level 0."""
+    monkeypatch.setenv("SIMC_CACHE", str(tmp_path))
+    name = "LRS_SWH_RV20_20071220011059"
+    cached("kaguya", f"{name}.lbl", b"  LINE_SAMPLES = 2\n")
+    cached("kaguya", f"{name}.img", bytes(2 * 41) + bytes([0, 255, 255, 0]))
+    image = pds.Observation(name).radar_image()
+    np.testing.assert_allclose(10 * np.log10(image), [[115.3, 0], [0, 115.3]], atol=1e-9)
+
+
+def test_marsis_has_no_radar_image():
+    assert pds.Observation("e_08700").radar_image() is None

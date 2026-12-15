@@ -44,6 +44,17 @@ outputs = [
     "echomap", "echomapAdj", "echomapColored", "nadir", "fret",
 ]
 
+# Lunar Radar Sounder on Kaguya, high resolution images of JAXA. A sample is 2048 points at 6.25 MHz of a pulse
+# that sweeps 10 kHz per microsecond.
+[kaguya]
+navigation = { navsys = "+proj=longlat +R=1737400 +no_defs", navfunc = "kaguya" }
+simParams = { body = "moon", dt = 3.0517578125e-07, traceSamples = 1400, demBump = true, demInterp = "cells" }
+facetParams = { atDist = 400, ctDist = 45000, atStep = 200, ctStep = 50 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combined", "left", "right", "binary", "echomap", "echomapAdj",
+    "nadir", "fret",
+]
+
 # MARSIS on Mars Express
 [marsis]
 navigation = { navsys = "+proj=geocent +a=3396190 +no_defs", navfunc = "GetNav_MARSIS" }
