@@ -23,7 +23,7 @@ in the overlay is a reason to look closer, not proof of something buried.
 
 ## Use it
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+It runs on Linux and macOS, with `make` and `git`. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```sh
 git clone https://github.com/oconnellj2/clutter-simulator
@@ -31,27 +31,29 @@ cd clutter-simulator
 make run s_00552201
 ```
 
-This installs and downloads everything that it needs, simulates the observation in the picture above, and writes images
-and tables to `output/`. The first run downloads about 130 MB of terrain for each map tile that the track crosses. Later
+This installs and downloads everything that it needs, simulates the observation in the picture above, and opens the result.
+Every observation gets its own folder, such as `output/s_00552201/`. The first run downloads about 130 MB of terrain for each map tile that the track crosses. Later
 runs use the cache.
 
 | Command | What it does |
 | --- | --- |
-| `make find NEAR="18.6 226"` | Find SHARAD observations near a latitude and east longitude. Also takes `SINCE=2007` and `UNTIL=2009` |
+| `make find Olympus Mons` | Find observations of a place on Mars or the Moon. Also takes `SINCE=2007` and `UNTIL=2009` |
+| `make find NEAR="18.6 226"` | The same for a latitude and east longitude. Add `BODY=moon` for the Moon, and `WITHIN=100` to search 100 km around |
 | `make run ID` | Simulate an observation of SHARAD (`s_00552201`), MARSIS (`e_08700`) or Kaguya (`LRS_SWH_RV20_20080620001958`) |
 | `make simulate CONFIG=… TRACK=… TERRAIN=…` | Simulate your own track and terrain |
 | `make fetch ID` | Only download the inputs. `make fetch moon` gets the terrain of the Moon (531 MB) |
 | `make validate ID` | Compare a SHARAD simulation with the one in NASA's archive |
 | `make cache` | List the downloads. Also `make cache verify`, `clear` and `path`. Set `SIMC_CACHE` to move them |
 
-Kaguya IDs are the file names in [JAXA's archive](https://data.darts.isas.jaxa.jp/pub/pds3/sln-l-lrs-5-sndr-ss-high-v2.0/).
-Its images are not focused along the track, so echoes have long tails that the simulation does not show.
+`make find` covers SHARAD on Mars and Kaguya on the Moon. Kaguya's images are not focused along the track, so echoes have
+long tails that the simulation does not show.
 
 ## Your own data
 
 `CONFIG` is the name of an instrument in [`instruments.toml`](src/instruments.toml), or your own `.toml` file.
 To make one, copy the lines of the closest instrument and change them. That file explains the settings.
-The `.ini` files of simc 1 also work. [`navigation.py`](src/navigation.py) reads the track formats.
+The `.ini` files of simc 1 also work. [`navigation.py`](src/navigation.py) reads the track formats. All results go to
+`output/`, and their names start with the name of the track file.
 
 The terrain can be any raster that GDAL reads, if it has a coordinate system. **Its heights must be above the
 ellipsoid of that coordinate system**, not above a geoid or areoid. Track heights must be above the ellipsoid of
@@ -78,6 +80,9 @@ The code in `src/` is installed as the Python package `simc`, which also has a c
 `uv run simc run --help`. With [Nix](https://nixos.org), `nix develop` loads the tools, and [direnv](https://direnv.net) does so
 when you enter the folder.
 
+Each public archive has one file in [`src/archives/`](src/archives/). To add a radar, write another one like them, and add
+its settings to `instruments.toml`. `pipeline.simulate()` returns a result without writing files, for use in other programs.
+
 ## History and credits
 
 - **Simulators**: MultiSim and [simc](https://github.com/lpl-tapir/simc) by Michael Christoffersen, with Roberto Aguilar,
@@ -87,7 +92,7 @@ when you enter the folder.
   interpretation of SHARAD data from Mars*, IEEE Geoscience and Remote Sensing Letters.
 - **Archived simulations**: [MRO SHARAD clutter simulations](https://doi.org/10.17189/nbdh-2k53), PDS Geosciences Node.
 - **Terrain, tracks and radar images**: MOLA, LOLA, SHARAD and MARSIS teams, through the PDS. Kaguya LRS team, through
-  JAXA's DARTS. Test terrain of Earth: USGS.
+  JAXA's DARTS. Test terrain of Earth: USGS. Place names: IAU and USGS.
 
 If you use simc in a paper, cite the original: [10.5281/zenodo.10595006](https://zenodo.org/doi/10.5281/zenodo.10595006).
 

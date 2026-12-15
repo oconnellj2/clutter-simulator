@@ -5,11 +5,13 @@ file gets a .sha256 file next to it, to find damage later.
 """
 
 import hashlib
+import logging
 import os
 import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import platformdirs
 import requests
@@ -18,7 +20,10 @@ from urllib3 import Retry
 
 from .progress import Progress
 
-FOLDERS = ("sharad", "marsis", "kaguya", "simulations", "mola", "lola")
+FOLDERS = ("sharad", "marsis", "kaguya", "simulations", "mola", "lola", "places")
+
+# Its warnings about each new attempt would only bury the message at the end.
+logging.getLogger("urllib3").setLevel(logging.ERROR)
 
 
 class DataError(RuntimeError):
@@ -26,6 +31,10 @@ class DataError(RuntimeError):
 
     The message names the file or observation.
     """
+
+
+class MissingError(DataError):
+    """The archive answered, but does not have the file."""
 
 
 def cache_folder() -> Path:
@@ -57,7 +66,7 @@ def fetch(url: str, folder: str, *, sha256: str | None = None) -> Path:
     """Return the path of a file in the cache, and download it first if needed.
 
     Failed requests are tried again a few times. If sha256 is given, the download has to match it. Raises
-    DataError if the file does not exist or arrives damaged.
+    MissingError if the file does not exist, and DataError if it cannot be reached or arrives damaged.
     """
     name = url.rsplit("/", 1)[1]
     path = cache_folder() / folder / name
@@ -65,14 +74,14 @@ def fetch(url: str, folder: str, *, sha256: str | None = None) -> Path:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     with requests.Session() as session, tempfile.TemporaryDirectory(dir=path.parent) as temporary:
-        retry = Retry(total=4, backoff_factor=1, status_forcelist=(429, 500, 502, 503, 504))
+        retry = Retry(total=4, connect=2, backoff_factor=1, status_forcelist=(429, 500, 502, 503, 504))
         session.mount("https://", HTTPAdapter(max_retries=retry))
         session.headers["User-Agent"] = "simc"
         part = Path(temporary) / name
         try:
             with session.get(url, stream=True, timeout=60) as reply:
                 if reply.status_code == requests.codes.not_found:
-                    raise DataError(f"{url} does not exist")
+                    raise MissingError(f"{url} does not exist")
                 reply.raise_for_status()
                 size = int(reply.headers.get("Content-Length", 0))
                 with (
@@ -82,8 +91,15 @@ def fetch(url: str, folder: str, *, sha256: str | None = None) -> Path:
                     for chunk in reply.iter_content(1 << 20):
                         file.write(chunk)
                         bar.update(len(chunk))
+        except (requests.ConnectionError, requests.Timeout) as error:
+            raise DataError(
+                f"Cannot reach {urlsplit(url).hostname}. Check the internet connection and try again. "
+                "Finished downloads are kept."
+            ) from error
         except requests.RequestException as error:
-            raise DataError(f"Cannot download {url}: {error}") from error
+            raise DataError(
+                f"{urlsplit(url).hostname} did not send {name}. Try again later. ({error})"
+            ) from error
         if size and part.stat().st_size != size:
             raise DataError(f"The download of {url} is incomplete")
         digest = _sha256(part)

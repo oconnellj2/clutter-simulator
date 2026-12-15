@@ -4,13 +4,15 @@
 
 - Merged simc into this repository and rebuilt it on current libraries
 - `overlay.png` shows which echoes in the real radar image the surface explains
-- `make find` finds SHARAD observations by place and date
+- `make find` finds observations of Mars and the Moon by place name, coordinates and date
+- Every observation gets its own folder in `output/`, and its picture opens at the end
 - Lunar radar images of Kaguya, from JAXA's archive
 - Simulations run on all CPU cores, about five times as fast and with less memory
 - `make run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
 - `make validate ID` compares a simulation with the one in the PDS
 - 15 config files became `instruments.toml`. Old `.ini` files still work
 - Added tests against the original simc and the PDS, CI, pre-commit hooks, uv, make, Nix and direnv
+- Echoes after the recorded time no longer appear at the top of the image
 - Fixed Mars echoes that arrived 190 m early, because of a wrong reference radius
 - Fixed the HDF5 facet export, which wrote zeros
 - Fixed swapped nadir coordinates on EPSG:4326 terrain, and facets lost at terrain edges

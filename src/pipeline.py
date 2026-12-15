@@ -6,10 +6,12 @@ The track is cut into pieces that run on separate CPU cores. The result does not
 import logging
 import multiprocessing
 import os
+import signal
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -18,9 +20,11 @@ import numpy as np
 from . import __version__, navigation
 from .config import BODIES, Body, Config
 from .output import FacetWriter, ProductWriter
+from .positions import Floats
 from .products import EchoMapGrid, Products
 from .progress import Progress
-from .simulator import Echoes, Floats, Simulator, Track
+from .result import Result
+from .simulator import Echoes, Simulator, Track
 from .terrain import TerrainFile, TerrainWindow
 
 log = logging.getLogger(__name__)
@@ -31,7 +35,7 @@ PIECE = 64  # positions that one process simulates at a time
 def _heights(points: Floats, body: Body) -> Floats:
     """Measure about how high Cartesian points are above the ellipsoid of a body.
 
-    Good enough for the progress display. The tables use the exact conversion of output.to_lonlat().
+    Good enough for the progress display. The tables use the exact conversion of result.to_lonlat().
     """
     radius = np.linalg.norm(points, axis=0)
     sine = points[2] / radius
@@ -39,14 +43,35 @@ def _heights(points: Floats, body: Body) -> Floats:
     return heights
 
 
-def simulate(
+@contextmanager
+def _interrupts_ignored() -> Iterator[None]:
+    """Ignore Ctrl-C for a moment.
+
+    Processes that start meanwhile inherit this. Only the main process then reacts to Ctrl-C, and stops them.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
+def read_track(config: Config, path: str | Path) -> Track:
+    """Read a track file in the format that the settings name."""
+    return Track.build(navigation.read(config.track.reader, path, config.track.coordinate_system))
+
+
+def simulate_piece(
     config: Config,
     raster: TerrainFile,
     track: Track,
     ground: EchoMapGrid | None = None,
     export: Callable[[Echoes], None] | None = None,
 ) -> tuple[Products, int]:
-    """Simulate a track, or a piece of one, in this process.
+    """Simulate a piece of a track in this process.
 
     Reads only the terrain around it. Returns the products, and the number of echoes after the recorded
     time. If export is given, it gets the echoes of each position.
@@ -66,29 +91,20 @@ def simulate(
     return products, late
 
 
-def run(
+def simulate(
     config: Config,
-    track_path: str | Path,
-    terrain_path: str | Path,
-    output_folder: str | Path,
+    track: Track,
+    raster: TerrainFile,
     *,
     jobs: int | None = None,
-    progress: bool | None = False,
-    measured: Floats | None = None,
-) -> Products:
-    """Simulate a track file over a terrain file, and write the results.
+    bar: Progress | None = None,
+    export: Callable[[Echoes], None] | None = None,
+) -> Result:
+    """Simulate a track over some terrain, and return the result without writing any files.
 
-    Uses one process for each CPU core unless jobs says otherwise. Also writes a log with the settings, and
-    warns about echoes after the recorded time. Give the measured radar image, as power, to lay the simulation
-    over it. Returns the products for further use.
+    Uses one process for each CPU core unless jobs says otherwise. If export is given, it gets the echoes of
+    each position in order, and everything runs in this process.
     """
-    start = time.perf_counter()
-    folder = Path(output_folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    prefix = str(folder / Path(track_path).name.split(".")[0]) + "_"
-
-    track = Track.build(navigation.read(config.track.reader, track_path, config.track.coordinate_system))
-    raster = TerrainFile.open(terrain_path)
     ground = None
     if config.outputs.echo_map_georeferenced:
         ground = EchoMapGrid.over(raster, raster.window(track.footprint(config.grid)))
@@ -97,34 +113,78 @@ def run(
     jobs = min(jobs or os.process_cpu_count() or 1, len(pieces))
 
     products = Products.empty(config, len(track), ground)
-    late = start_position = 0
-    serial = config.outputs.facets or jobs == 1
+    late = start = 0
+    serial = export is not None or jobs == 1
+    simulate_one = partial(simulate_piece, config, raster, ground=ground, export=export)
+    with nullcontext() if serial else ProcessPoolExecutor(jobs, multiprocessing.get_context("spawn")) as pool:
+        try:
+            if pool:
+                with _interrupts_ignored():
+                    parts = pool.map(simulate_one, pieces)
+            else:
+                parts = map(simulate_one, pieces)
+            for part, count in parts:
+                products.insert(start, part)
+                late += count
+                start += part.left.shape[1]
+                if bar:
+                    bar.update(part.left.shape[1], _heights(part.nadir, body))
+        except BaseException:
+            # Drop the waiting pieces, but let the running ones finish. Killing them can hang the pool.
+            # One Ctrl-C can arrive twice, from the terminal and from uv, and must not break this off.
+            if pool:
+                with _interrupts_ignored():
+                    pool.shutdown(cancel_futures=True)
+            raise
+    return Result(config, track, products, ground, late)
+
+
+def run(
+    config: Config,
+    track_path: str | Path,
+    terrain_path: str | Path,
+    output_folder: str | Path,
+    *,
+    prefix: str | None = None,
+    jobs: int | None = None,
+    progress: bool | None = False,
+    measured: Floats | None = None,
+) -> Result:
+    """Simulate a track file over a terrain file, and write the results.
+
+    File names start with the prefix, or with the name of the track file. Also writes a log with the settings,
+    and warns if the surface is not in the image. Give the measured radar image, as power, to lay the
+    simulation over it.
+    """
+    begin = time.perf_counter()
+    name = Path(track_path).name.split(".")[0]
+    folder = Path(output_folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    start_of_path = f"{folder}/{f'{name}_' if prefix is None else prefix}"
+
+    track = read_track(config, track_path)
     with (
-        Progress(Path(track_path).stem, len(track), "columns", enabled=progress) as bar,
-        FacetWriter(config, track, prefix) as facets,
-        nullcontext() if serial else ProcessPoolExecutor(jobs, multiprocessing.get_context("spawn")) as pool,
+        Progress(name, len(track), "columns", enabled=progress) as bar,
+        FacetWriter(config, track, start_of_path) as facets,
     ):
         export = facets.write if config.outputs.facets else None
-        simulate_piece = partial(simulate, config, raster, ground=ground, export=export)
-        for part, count in (pool.map if pool else map)(simulate_piece, pieces):
-            products.insert(start_position, part)
-            late += count
-            start_position += part.left.shape[1]
-            bar.update(part.left.shape[1], _heights(part.nadir, body))
-    ProductWriter(config, track, prefix).save(products, ground, measured)
+        result = simulate(config, track, TerrainFile.open(terrain_path), jobs=jobs, bar=bar, export=export)
+    ProductWriter(result, start_of_path).save(measured)
 
-    seconds = time.perf_counter() - start
+    nadir = result.products.nadir
     lines = [
         f"simc {__version__}",
         f"track: {track_path}",
         f"terrain: {terrain_path}",
         *(f"{section}: {getattr(config, section)}" for section in ("track", "radar", "grid", "outputs")),
         f"columns: {len(track.column)}, distinct positions: {len(track)}",
-        f"columns without terrain data below: {int((products.nadir != products.nadir)[0].sum())}",
-        f"echoes outside of the recorded time: {late}",
-        f"seconds: {seconds:.2f}",
+        f"columns without terrain data below: {int(np.isnan(nadir[0]).sum())}",
+        f"echoes outside of the recorded time: {result.late}",
+        f"seconds: {time.perf_counter() - begin:.2f}",
     ]
-    Path(prefix + "simLog.txt").write_text("\n".join(lines) + "\n")
-    if late:
-        log.warning("%d echoes fell outside of the recorded time and wrap around the image", late)
-    return products
+    Path(start_of_path + "simLog.txt").write_text("\n".join(lines) + "\n")
+    surface = result.samples(result.first)
+    missed = int(((surface < 0) | (surface >= config.radar.samples)).sum())
+    if missed:
+        log.warning("The surface lies outside of the recorded time in %d of %d columns", missed, len(surface))
+    return result

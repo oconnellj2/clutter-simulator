@@ -110,24 +110,24 @@ class Products:
     def add(self, i: int, echoes: Echoes, datum: float, config: Config, ground: EchoMapGrid | None) -> int:
         """Add the echoes of position i.
 
-        Echoes after the recorded time appear again at the top of the image, as in simc 1. Returns how many
-        did.
+        Echoes outside of the recorded time are left out of the images, but not of the maps of the ground.
+        Returns how many there are. In simc 1 they appeared again at the other end of the image.
         """
         if not echoes.power.size:
             return 0
         radar, outputs = config.radar, config.outputs
         samples = radar.samples
         travel_time = 2 * echoes.range / radar.speed_of_light
-        unwrapped = ((travel_time - datum) / radar.sample_time).astype(np.int64)
-        # Like the original, echoes after the recorded time come back at the top of the image.
-        sample = np.mod(unwrapped, samples)
-        sides = np.bincount(sample + samples * echoes.is_right, echoes.power, 2 * samples)
+        sample = np.floor((travel_time - datum) / radar.sample_time).astype(np.int64)
+        recorded = (sample >= 0) & (sample < samples)
+        row, power = sample[recorded], echoes.power[recorded]
+        sides = np.bincount(row + samples * echoes.is_right[recorded], power, 2 * samples)
         self.left[:, i], self.right[:, i] = sides[:samples], sides[samples:]
         self.first[:, i] = echoes.center[:, np.argmin(echoes.range)]
 
         if outputs.combined_colored:
-            central = echoes.look_angle <= radar.swath_angle / 2
-            self.center[:, i] = np.bincount(sample, echoes.power * central, samples)
+            central = echoes.look_angle[recorded] <= radar.swath_angle / 2
+            self.center[:, i] = np.bincount(row, power * central, samples)
         if outputs.echo_map or outputs.echo_map_adjusted:
             across = len(self.echo_map)
             self.echo_map[:, i] = np.bincount(echoes.across, echoes.power * travel_time**4, across)
@@ -136,7 +136,7 @@ class Products:
                 self.angle_map[:, i] = np.bincount(echoes.across, echoes.look_angle, across)
         if ground:
             self._add_to_ground(echoes, ground)
-        return int(np.count_nonzero(sample != unwrapped))
+        return int(np.count_nonzero(~recorded))
 
     def _add_to_ground(self, echoes: Echoes, ground: EchoMapGrid) -> None:
         """Add echoes to the georeferenced map.

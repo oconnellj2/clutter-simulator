@@ -42,9 +42,9 @@ dependencies = [
 ]
 
 [tool.setuptools]
-packages = ["simc"]
+packages = ["simc", "simc.archives"]
 package-dir = { simc = "src" } # src/cli.py is installed as simc.cli
-package-data = { simc = ["*.toml", "py.typed"] }
+package-data = { simc = ["*.toml", "py.typed"], "simc.archives" = ["*.csv"] }
 
 [project.scripts]
 simc = "simc.cli:main"

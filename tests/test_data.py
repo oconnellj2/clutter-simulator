@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from simc import cache as simc_cache
-from simc import pds
+from simc.archives import archive_of, maps
 
 
 @pytest.fixture
@@ -45,9 +45,16 @@ def test_file_is_downloaded_once(cache, server):
 
 
 def test_missing_file_leaves_nothing_behind(cache, server):
-    with pytest.raises(simc_cache.DataError, match="does not exist"):
+    with pytest.raises(simc_cache.MissingError, match="does not exist"):
         simc_cache.fetch(f"{server[1]}/b.tab", "sharad")
     assert list((cache / "sharad").iterdir()) == []
+
+
+@pytest.mark.usefixtures("cache")
+def test_no_connection_is_explained_in_one_line(caplog):
+    with pytest.raises(simc_cache.DataError, match=r"^Cannot reach 127\.0\.0\.1\. Check the internet"):
+        simc_cache.fetch("http://127.0.0.1:9/a.tab", "sharad")
+    assert not caplog.records
 
 
 def test_unexpected_content_is_refused(cache, server):
@@ -74,16 +81,16 @@ def test_clear_keeps_other_files(cache, server):
     assert [path.name for path in cache.iterdir()] == ["mine.txt"]
 
 
-def test_observation_id_tells_the_instrument():
-    assert pds.Observation("s_00168901").instrument == "sharad"
-    assert pds.Observation("e_08700").instrument == "marsis"
-    assert pds.Observation("LRS_SWH_RV20_20071220011059").instrument == "kaguya"
+def test_observation_id_tells_the_archive():
+    assert archive_of("s_00168901").radar == "SHARAD"
+    assert archive_of("e_08700").radar == "MARSIS"
+    assert archive_of("LRS_SWH_RV20_20071220011059").radar == "Kaguya"
 
 
 @pytest.mark.parametrize("name", ["s_168901", "S_00168901", "s_00168901/../x", "e_8700", ""])
 def test_bad_observation_id_is_refused(name):
     with pytest.raises(simc_cache.DataError, match="is not an observation ID"):
-        pds.Observation(name)
+        archive_of(name)
 
 
 @pytest.mark.parametrize(
@@ -99,7 +106,7 @@ def test_bad_observation_id_is_refused(name):
     ],
 )
 def test_terrain_tiles_cover_the_track(points, expected):
-    assert pds.mola_tiles(points, reach=45000) == {f"megr{name}hb" for name in expected}
+    assert maps.mola_tiles(points, reach=45000) == {f"megr{name}hb" for name in expected}
 
 
 def cached(folder, name, content):
@@ -113,7 +120,7 @@ def cached(folder, name, content):
 def test_sharad_radar_image(tmp_path, monkeypatch):
     monkeypatch.setenv("SIMC_CACHE", str(tmp_path))
     cached("sharad", "s_00168901_rgram.img", np.arange(7200, dtype="<f4").tobytes())
-    image = pds.Observation("s_00168901").radar_image()
+    image = archive_of("s_00168901").radar_image("s_00168901")
     assert image.shape == (3600, 2)
     assert list(image[1]) == [2, 3]
 
@@ -124,9 +131,9 @@ def test_kaguya_radar_image_is_power(tmp_path, monkeypatch):
     name = "LRS_SWH_RV20_20071220011059"
     cached("kaguya", f"{name}.lbl", b"  LINE_SAMPLES = 2\n")
     cached("kaguya", f"{name}.img", bytes(2 * 41) + bytes([0, 255, 255, 0]))
-    image = pds.Observation(name).radar_image()
+    image = archive_of(name).radar_image(name)
     np.testing.assert_allclose(10 * np.log10(image), [[115.3, 0], [0, 115.3]], atol=1e-9)
 
 
 def test_marsis_has_no_radar_image():
-    assert pds.Observation("e_08700").radar_image() is None
+    assert archive_of("e_08700").radar_image("e_08700") is None

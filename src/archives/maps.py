@@ -1,33 +1,20 @@
-"""Find tracks, radar images and terrain in public archives.
+"""Download the terrain of Mars and the Moon from NASA's Planetary Data System (PDS).
 
-Files for Mars and the terrain come from the Geosciences Node of NASA's Planetary Data System (PDS), and the
-lunar radar images from JAXA. Terrain arrives as separate tiles, and small .vrt files join them
-into one global map.
+Terrain arrives as separate tiles, and small .vrt files join them into one global map.
 """
 
 import math
-import re
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pyproj
-from numpy.typing import NDArray
 
-from . import navigation
-from .cache import DataError, cache_folder, fetch, write_atomically
+from ..cache import cache_folder, fetch, write_atomically
+from ..positions import Floats
 
 PDS = "https://pds-geosciences.wustl.edu"
-RADARGRAMS = f"{PDS}/mro/mro-m-sharad-5-radargram-v2/mrosh_2101/data"
-SIMULATIONS = f"{PDS}/mro/urn-nasa-pds-mro_sharad_simulations/data"
 MOLA = f"{PDS}/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg128"
-KAGUYA = "https://data.darts.isas.jaxa.jp/pub/pds3/sln-l-lrs-5-sndr-ss-high-v2.0"
 LOLA = f"{PDS}/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/cylindrical/img"
-
-KAGUYA_DECIBELS = 115.3 / 255  # per gray level, from the labels
-
-type Floats = NDArray[np.float64]
 
 # SHA-256 of the MOLA radius tiles, recorded on 2026-12-15.
 MOLA_CHECKSUMS = {
@@ -48,138 +35,6 @@ MOLA_CHECKSUMS = {
     "megr88n180hb.img": "034354dc1f546eaae7df23398366509d2c2602f7185e6371d68b8fcd8640d291",
     "megr88n270hb.img": "303aa0cd885d40bd3f8304bac33963113193c9130f7c2e69629a06e102d4088a",
 }
-
-# The last orbit in each MARSIS volume.
-MARSIS_VOLUMES = (
-    (2418, "mex-m-marsis-2-edr-v2/mexme_1001"),
-    (4918, "mex-m-marsis-2-edr-ext1-v2/mexme_1002"),
-    (6836, "mex-m-marsis-2-edr-ext2-v1/mexme_1003"),
-    (11454, "mex-m-marsis-2-edr-ext3-v1/mexme_1004"),
-    (13960, "mex-m-marsis-2-edr-ext4-v1/mexme_1005"),
-    (16469, "mex-m-marsis-2-edr-ext5-v1/mexme_1006"),
-    (18975, "mex-m-marsis-2-edr-ext6-v1/mexme_1007"),
-    (20228, "mex-m-marsis-2-edr-ext7-v1/mexme_1008"),
-)
-
-
-INSTRUMENTS = {
-    "sharad": re.compile(r"s_\d{8}"),
-    "marsis": re.compile(r"e_\d{5}"),
-    "kaguya": re.compile(r"LRS_SWH_RV20_\d{14}"),
-}
-
-
-@dataclass(frozen=True)
-class Observation:
-    """A radar observation, named by its archive ID.
-
-    A SHARAD ID such as s_00168901 is the orbit number (001689) and the number of the observation in that
-    orbit (01). A MARSIS ID such as e_08700 is only the orbit number. A Kaguya ID such as
-    LRS_SWH_RV20_20071220011059 ends in the start time.
-    """
-
-    id: str
-
-    def __post_init__(self) -> None:
-        if not any(pattern.fullmatch(self.id) for pattern in INSTRUMENTS.values()):
-            raise DataError(
-                f"{self.id!r} is not an observation ID like s_00168901 (SHARAD), e_08700 (MARSIS) or "
-                "LRS_SWH_RV20_20071220011059 (Kaguya)"
-            )
-
-    @property
-    def instrument(self) -> str:
-        """The radar that made the observation.
-
-        One of the keys of INSTRUMENTS.
-        """
-        return next(name for name, pattern in INSTRUMENTS.items() if pattern.fullmatch(self.id))
-
-    @property
-    def config(self) -> str:
-        """The bundled instrument that fits the observation.
-
-        See instruments.toml for its settings.
-        """
-        return {"sharad": "sharad_fpb"}.get(self.instrument, self.instrument)
-
-    @property
-    def _folder(self) -> str:
-        """The archive folder of a SHARAD observation.
-
-        Each folder holds the observations of 100 orbits.
-        """
-        return f"{self.id[:6]}xx"
-
-    def track(self) -> Path:
-        """Download the track of the observation.
-
-        Raises DataError for MARSIS orbits after the last archive volume that simc knows.
-        """
-        if self.instrument == "sharad":
-            return fetch(f"{RADARGRAMS}/geom/{self._folder}/{self.id}_geom.tab", "sharad")
-        if self.instrument == "kaguya":
-            base = f"{KAGUYA}/{self.id[13:21]}/data/{self.id}"
-            fetch(f"{base}.lbl", "kaguya")
-            return fetch(f"{base}.img", "kaguya")
-        orbit = int(self.id[2:])
-        for last, volume in MARSIS_VOLUMES:
-            if orbit <= last:
-                name = f"{self.id}_ss3_trk_cmp_m_g.dat"
-                return fetch(f"{PDS}/mex/{volume}/data/edr{orbit // 10:04d}x/{name}", "marsis")
-        raise DataError(f"The PDS volumes that simc knows end at orbit {MARSIS_VOLUMES[-1][0]}")
-
-    def radar_image(self) -> Floats | None:
-        """Download the real radar image, as power with one row for each sample.
-
-        The power has no absolute unit. Returns None for MARSIS, because the archive has no ready images of
-        it.
-        """
-        if self.instrument == "sharad":
-            path = fetch(f"{RADARGRAMS}/rgram/{self._folder}/{self.id}_rgram.img", "sharad")
-            return np.fromfile(path, "<f4").reshape(3600, -1).astype(np.float64)
-        if self.instrument == "kaguya":
-            path = self.track()
-            columns = navigation.kaguya_columns(path)
-            pixels = np.fromfile(path, "u1", offset=columns * navigation.KAGUYA_RECORD.itemsize)
-            image: Floats = 10 ** ((255.0 - pixels.reshape(-1, columns)) * KAGUYA_DECIBELS / 10)
-            return image
-        return None
-
-    def archived_simulation(self) -> tuple[Path, Path]:
-        """Download NASA's clutter simulation of a SHARAD observation.
-
-        Returns the image, and the table with the positions of the first and nadir echoes.
-        """
-        if self.instrument != "sharad":
-            raise DataError("The PDS only has clutter simulations of SHARAD observations")
-        base = f"{SIMULATIONS}/{self._folder}/{self.id}/{self.id}"
-        return fetch(f"{base}_sim.img", "simulations"), fetch(f"{base}_rtrn.csv", "simulations")
-
-    def terrain(
-        self, reader: str, coordinate_system: str, reach: float, *, like_archive: bool = False
-    ) -> Path:
-        """Download the terrain along the track.
-
-        Reach is how far to both sides the simulation looks, in meters. See mola() for like_archive.
-        """
-        if self.instrument == "kaguya":
-            return lola()
-        position = navigation.read(reader, self.track(), coordinate_system).xyz
-        to_degrees = pyproj.Transformer.from_crs(
-            "+proj=geocent +R=3396000 +no_defs", "+proj=longlat +R=3396000 +no_defs", always_xy=True
-        )
-        longitude, latitude = to_degrees.transform(*position.T)[:2]
-        return mola(zip(latitude, longitude, strict=True), reach, like_archive=like_archive)
-
-
-def sharad_index() -> Path:
-    """Download the list of all SHARAD observations.
-
-    It is a table without a header. The label in the same archive folder describes the columns.
-    """
-    return fetch(f"{RADARGRAMS.removesuffix('data')}index/index.tab", "sharad")
-
 
 ROWS, COLUMNS = 5632, 11520  # pixels in a MOLA tile, 44 by 90 degrees
 # How far the terrain of the PDS simulations lies east and south of the MOLA label, in pixels, measured from
@@ -239,6 +94,18 @@ def mola(points: Iterable[tuple[float, float]], reach: float, *, like_archive: b
     if like_archive:
         return _global_map("mola/mola_radius_like_archive.vrt", 3396000, size, tiles, ARCHIVE_PLACEMENT)
     return _global_map("mola/mola_radius.vrt", 3396000, size, tiles)
+
+
+def mola_along(track: Floats, reach: float, *, like_archive: bool = False) -> Path:
+    """Download the Mars terrain along a track of Cartesian positions.
+
+    Reach is how far to both sides the simulation looks, in meters. See mola() for like_archive.
+    """
+    to_degrees = pyproj.Transformer.from_crs(
+        "+proj=geocent +R=3396000 +no_defs", "+proj=longlat +R=3396000 +no_defs", always_xy=True
+    )
+    longitude, latitude = to_degrees.transform(*track.T)[:2]
+    return mola(zip(latitude, longitude, strict=True), reach, like_archive=like_archive)
 
 
 def lola() -> Path:

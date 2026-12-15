@@ -8,8 +8,9 @@ import pytest
 import rasterio
 from affine import Affine
 
-from simc import cli, pds, pipeline, validation
-from simc.pds import ARCHIVE_PLACEMENT
+from simc import cli, pipeline, validation
+from simc.archives import archive_of
+from simc.archives.maps import ARCHIVE_PLACEMENT
 
 
 @pytest.fixture
@@ -80,6 +81,6 @@ def test_kaguya_sees_the_simulated_surface(tmp_path):
     assert cli.main(["run", name, "--no-overlay", "-o", str(tmp_path)]) == 0
     # The plain comes after column 6439, where the radar changes its delay.
     plain = slice(8000, 12000)
-    expected = pd.read_csv(tmp_path / f"{name}_nadir.csv")["sample"][plain]
-    measured = pds.Observation(name).radar_image()[:, plain].argmax(axis=0)
+    expected = pd.read_csv(tmp_path / name / "nadir.csv")["sample"][plain]
+    measured = archive_of(name).radar_image(name)[:, plain].argmax(axis=0)
     assert np.median(np.abs(measured - expected)) < 5

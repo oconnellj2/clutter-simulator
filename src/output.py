@@ -10,36 +10,21 @@ from typing import Self
 
 import h5py
 import numpy as np
-import pyproj
 import rasterio
 import scipy.ndimage
-from numpy.typing import NDArray
 from PIL import Image
 
 from . import overlay
-from .config import BODIES, Config
+from .config import Config
 from .contrast import CONTRAST_CURVE
+from .positions import Floats
 from .products import EchoMapGrid, Products
+from .result import Result, to_lonlat
 from .simulator import Echoes, Track
-
-type Floats = NDArray[np.float64]
 
 FIRST_RETURN = (255, 0, 255)
 NADIR = (50, 200, 200)
 NADIR_ON_COLOR = (0, 255, 0)
-
-
-def to_lonlat(config: Config, points: Floats) -> Floats:
-    """Convert Cartesian points to longitude, latitude and height.
-
-    Uses the ellipsoid of the body in degrees and meters. Missing points stay NaN.
-    """
-    body = BODIES[config.radar.body]
-    ellipsoid = f"+a={body.a} +b={body.b} +no_defs"
-    transformer = pyproj.Transformer.from_crs(
-        f"+proj=geocent {ellipsoid}", f"+proj=longlat {ellipsoid}", always_xy=True
-    )
-    return np.where(np.isnan(points[0]), np.nan, np.stack(transformer.transform(*points)))
 
 
 def _scaled(image: Floats) -> Floats:
@@ -74,28 +59,27 @@ def _resized(image: Floats, shape: tuple[int, int]) -> Floats:
 class ProductWriter:
     """Writes the images, maps and tables that the settings ask for.
 
-    Repeated positions in the track become repeated columns again here.
+    The prefix holds the output folder and what the file names start with.
     """
 
-    def __init__(self, config: Config, track: Track, prefix: str) -> None:
-        self.config, self.track, self.prefix = config, track, prefix
-        self.position = track.position[track.column]
-        self.datum = track.datum[track.column]
+    def __init__(self, result: Result, prefix: str) -> None:
+        self.result, self.prefix = result, prefix
+        self.config, self.track = result.config, result.track
 
     def path(self, name: str) -> Path:
         """Return the path of an output file.
 
-        The prefix holds the output folder and the name of the track.
+        The name is the part after the prefix, such as combined.png.
         """
         return Path(self.prefix + name)
 
-    def save(self, products: Products, ground: EchoMapGrid | None, measured: Floats | None = None) -> None:
+    def save(self, measured: Floats | None = None) -> None:
         """Write all products.
 
-        The georeferenced map needs a grid, and the overlay a measured radar image.
+        The overlay needs a measured radar image, as power.
         """
-        outputs, column = self.config.outputs, self.track.column
-        combined = products.combined[:, column]
+        products, outputs, column = self.result.products, self.config.outputs, self.track.column
+        combined = self.result.combined
         if outputs.combined or outputs.binary:
             _save_image(self.path("combined.png"), _scaled(combined))
         if outputs.binary:
@@ -105,21 +89,20 @@ class ProductWriter:
         if outputs.right:
             _save_image(self.path("right.png"), _scaled(products.right[:, column]))
 
-        first, nadir = products.first[:, column], products.nadir[:, column]
         if outputs.first_return_table:
-            self._save_locations("firstReturn.csv", first)
+            self._save_locations("firstReturn.csv", self.result.first)
         if outputs.nadir_table:
-            self._save_locations("nadir.csv", nadir)
+            self._save_locations("nadir.csv", self.result.nadir)
         self._save_contrast(products, combined)
 
         if outputs.echo_map:
             _save_image(self.path("echomap.png"), _scaled(products.echo_map[:, column]))
         if outputs.echo_map_adjusted:
             self._save_square_echo_map(products)
-        if ground:
-            self._save_ground(products, ground)
+        if self.result.ground:
+            self._save_ground(products, self.result.ground)
         if measured is not None:
-            self._save_overlay(measured, combined, nadir)
+            self._save_overlay(measured, combined)
 
     def _save_contrast(self, products: Products, combined: Floats) -> None:
         """Write the images with more contrast, if the settings ask for them.
@@ -129,32 +112,24 @@ class ProductWriter:
         outputs, column = self.config.outputs, self.track.column
         adjusted = CONTRAST_CURVE[_scaled(combined).astype(np.uint8)] * 255
         if outputs.combined_adjusted:
-            self._save_adjusted(adjusted, products.first[:, column], products.nadir[:, column])
+            self._save_adjusted(adjusted)
         if outputs.combined_colored:
             only_sides = (combined != 0) & (products.center[:, column] == 0)
             dimmed = np.where(only_sides, adjusted, adjusted * 0.4)
             _save_image(self.path("combinedColored.png"), dimmed, adjusted, dimmed)
 
-    def _save_overlay(self, measured: Floats, combined: Floats, nadir: Floats) -> None:
+    def _save_overlay(self, measured: Floats, combined: Floats) -> None:
         """Write the measured radar image, colored by what the surface explains.
 
         Both images need the same columns. The rows have to start at the same time, but can end differently.
         """
         if measured.shape[1] != combined.shape[1]:
             raise ValueError(f"The radar image has {measured.shape[1]} columns, not {combined.shape[1]}")
-        height = np.linalg.norm(self.position.T - nadir, axis=0)
+        nadir = self.result.nadir
+        height = np.linalg.norm(self.result.position.T - nadir, axis=0)
         radius = np.linalg.norm(nadir, axis=0)
         path = self.path("overlay.png")
-        overlay.save(path, measured, combined, self._samples(nadir), height, radius, self.config.radar)
-
-    def _samples(self, points: Floats) -> Floats:
-        """Find the image row of an echo from each Cartesian point.
-
-        Points are (3, columns), with one for each column. Missing points give NaN.
-        """
-        distance = np.linalg.norm(points.T - self.position, axis=1)
-        radar = self.config.radar
-        return np.trunc((2 * distance / radar.speed_of_light - self.datum) / radar.sample_time)
+        overlay.save(path, measured, combined, self.result.samples(nadir), height, radius, self.config.radar)
 
     def _save_locations(self, name: str, points: Floats) -> None:
         """Write a table with one point for each column.
@@ -162,13 +137,13 @@ class ProductWriter:
         Holds latitude, longitude, height and image row. The header says IAU 2000 for every body, as in simc
         1.
         """
-        lon, lat, height = to_lonlat(self.config, points)
+        table = self.result.locations(points)
         with self.path(name).open("w") as file:
-            file.write("lat,lon,elev_IAU2000,sample\n")
-            for row in zip(lat, lon, height, self._samples(points), strict=True):
+            file.write(",".join(map(str, table)) + "\n")
+            for row in table.itertuples(index=False):
                 file.write("{:.6f},{:.6f},{:.3f},{:.0f}\n".format(*row))
 
-    def _save_adjusted(self, image: Floats, first: Floats, nadir: Floats) -> None:
+    def _save_adjusted(self, image: Floats) -> None:
         """Write the radar image with more contrast.
 
         Draws the first return in magenta and the ground straight below in cyan, if the settings ask for it.
@@ -176,12 +151,12 @@ class ProductWriter:
         colored = np.dstack((image, image, image)).astype(np.uint8)
         outputs, rows = self.config.outputs, len(image)
         for shown, points, color in (
-            (outputs.draw_first_return, first, FIRST_RETURN),
-            (outputs.draw_nadir, nadir, NADIR),
+            (outputs.draw_first_return, self.result.first, FIRST_RETURN),
+            (outputs.draw_nadir, self.result.nadir, NADIR),
         ):
             if shown:
-                samples = self._samples(points)
-                drawn = np.abs(samples) < rows  # False for NaN
+                samples = self.result.samples(points)
+                drawn = (samples >= 0) & (samples < rows)  # False for NaN
                 colored[samples[drawn].astype(np.int64), np.flatnonzero(drawn)] = color
         Image.fromarray(colored).save(self.path("combinedAdj.png"))
 
@@ -193,7 +168,7 @@ class ProductWriter:
         """
         column, grid = self.track.column, self.config.grid
         echo_map = products.echo_map[:, column]
-        spacing = np.linalg.norm(np.diff(self.position, axis=0), axis=1).mean()
+        spacing = np.linalg.norm(np.diff(self.result.position, axis=0), axis=1).mean()
         squeeze = grid.across_step / spacing
         shape = int(np.floor(len(echo_map) * squeeze)) + 1, echo_map.shape[1]
         image = _resized(echo_map, shape)

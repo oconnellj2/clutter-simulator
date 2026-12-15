@@ -19,7 +19,7 @@ import scipy.interpolate
 from numpy.typing import NDArray
 
 from .config import GridConfig, RadarConfig
-from .navigation import Positions
+from .positions import Positions
 from .terrain import TerrainWindow
 
 type Floats = NDArray[np.float64]

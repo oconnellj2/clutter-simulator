@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from simc import navigation
+from simc.archives import kaguya
 
 C = 299792458
 WGS84 = "+proj=longlat +datum=WGS84 +no_defs"
@@ -30,13 +31,13 @@ def test_marsis_record(tmp_path):
 
 def kaguya_file(folder, altitude, delay, extra_rows=0):
     """Write an image and a label like those of JAXA, with altitudes in km and delays in microseconds."""
-    records = np.zeros(len(altitude), navigation.KAGUYA_RECORD)
+    records = np.zeros(len(altitude), kaguya.RECORD)
     records["altitude"], records["delay"] = altitude, delay
     records["latitude"], records["longitude"] = np.linspace(0, 1, len(altitude)), 359.9
     good = records["altitude"] > 0
     heights = records["altitude"][good] - records["delay"][good] * C / 2e9
     start = records["altitude"][good].max() - records["delay"][good].min() * C / 2e9
-    rows = 1024 + round((start - heights.min()) * 1000 / (navigation.KAGUYA_DT * C / 2)) + extra_rows
+    rows = 1024 + round((start - heights.min()) * 1000 / (kaguya.SAMPLE_TIME * C / 2)) + extra_rows
     (folder / "track.img").write_bytes(records.tobytes() + bytes(rows * len(altitude)))
     (folder / "track.lbl").write_text(f"OBJECT = IMAGE\n  LINE_SAMPLES = {len(altitude)}\n")
     return folder / "track.img"

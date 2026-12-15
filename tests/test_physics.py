@@ -10,7 +10,7 @@ from rasterio.transform import from_bounds
 
 from simc import overlay, pipeline
 from simc.config import BODIES, Config, GridConfig, OutputConfig, RadarConfig, TrackConfig
-from simc.navigation import Positions
+from simc.positions import Positions
 from simc.simulator import Simulator, Track
 from simc.terrain import TerrainFile, TerrainWindow
 
@@ -173,7 +173,7 @@ def test_repeated_positions_repeat_the_column(tmp_path):
     assert len(track) == 3
     np.testing.assert_array_equal(track.column, [0, 1, 1, 1, 2])
     raster = make_raster(tmp_path / "flat.tif", "moon", np.zeros((200, 200)))
-    products, late = pipeline.simulate(settings("moon"), raster, track)
+    products, late = pipeline.simulate_piece(settings("moon"), raster, track)
     assert late == 0
     expected_row = int(2 * ALTITUDE / C / RADAR.sample_time)
     first_rows = (products.combined > 0).argmax(axis=0)

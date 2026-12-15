@@ -2,13 +2,16 @@
 RUN ?= uv run --locked
 
 # These take what follows as their input, as in: make run s_00552201. It also works as: make run ID=s_00552201.
-COMMANDS := run fetch validate cache
+COMMANDS := find run fetch validate cache
 ifneq ($(filter $(firstword $(MAKECMDGOALS)),$(COMMANDS)),)
 ID ?= $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
 # Without a rule for them, make would look for a way to build the inputs.
 INPUTS := $(filter-out $(firstword $(MAKECMDGOALS)),$(MAKECMDGOALS))
 .PHONY: $(INPUTS)
 $(INPUTS): ; @:
+# This one is for inputs in quotes, as in: make find "Olympus Mons".
+%: ; @:
+Makefile: ;
 endif
 
 .DEFAULT_GOAL := help
@@ -20,8 +23,8 @@ help: ## Show this list
 
 ##@ Simulate
 
-find: ## Find observations of Mars: make find NEAR="18.6 226" SINCE=2007 UNTIL=2009
-	@$(RUN) simc find $(if $(NEAR),--near $(NEAR)) $(if $(WITHIN),--within $(WITHIN)) \
+find: ## Find observations: make find Olympus Mons SINCE=2007 UNTIL=2009
+	@$(RUN) simc find $(if $(ID),'$(subst ','\'',$(ID))') $(if $(BODY),--body $(BODY)) $(if $(NEAR),--near $(NEAR)) $(if $(WITHIN),--within $(WITHIN)) \
 		$(if $(SINCE),--since $(SINCE)) $(if $(UNTIL),--until $(UNTIL))
 
 run: ## Simulate an observation: make run s_00552201

@@ -1,4 +1,4 @@
-"""Find SHARAD observations by place and date, in the index of NASA's archive."""
+"""Find observations by place and date, in the lists of the archives."""
 
 from datetime import datetime
 
@@ -6,30 +6,10 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from . import pds
+from .archives.archive import Archive
+from .cache import DataError
 
-MARS_RADIUS = 3389.5  # km, mean
-COLUMNS = {
-    2: "product",
-    6: "start",
-    8: "start_latitude",
-    9: "stop_latitude",
-    10: "start_longitude",
-    11: "stop_longitude",
-}
-
-
-def observations() -> pd.DataFrame:
-    """List all SHARAD observations in the archive.
-
-    Has the ID, start time, and the first and last latitude and longitude in degrees. Downloads the index (15
-    MB) the first time.
-    """
-    table = pd.read_csv(pds.sharad_index(), header=None, usecols=list(COLUMNS)).rename(columns=COLUMNS)
-    table = table[table["product"].str.contains("_RGRAM")].reset_index(drop=True)
-    table["start"] = pd.to_datetime(table["start"])
-    table.insert(0, "id", table.pop("product").str[:10].str.lower())
-    return table
+RADII = {"mars": 3389.5, "moon": 1737.4}  # km, mean
 
 
 def _vectors(latitude: pd.Series, longitude: pd.Series) -> NDArray[np.float64]:
@@ -51,7 +31,7 @@ def _angle(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64
 
 
 def distances(table: pd.DataFrame, latitude: float, longitude: float) -> NDArray[np.float64]:
-    """Measure how far each track passes from a place, in km.
+    """Measure how far each track passes from a place, as an angle in radians.
 
     Takes the shortest path between the ends of a track, because the index holds nothing in between.
     """
@@ -65,26 +45,29 @@ def distances(table: pd.DataFrame, latitude: float, longitude: float) -> NDArray
     beside &= (np.cross(last, normal) * place).sum(axis=1) > 0
     to_path = np.abs(np.arcsin(np.clip((normal * place).sum(axis=1), -1, 1)))
     to_ends = np.minimum(_angle(place, first), _angle(place, last))
-    return MARS_RADIUS * np.where(beside, to_path, to_ends)
+    return np.where(beside, to_path, to_ends)
 
 
 def find(
+    archive: Archive,
     near: tuple[float, float] | None = None,
     within: float = 25,
     since: datetime | None = None,
     until: datetime | None = None,
 ) -> pd.DataFrame:
-    """Find observations near a place, in a period, or both.
+    """Find observations of an archive near a place, in a period, or both.
 
     Near is a latitude and an east longitude in degrees, and within is in km. Until is not part of the period.
     Sorted by distance if there is a place, or else by time.
     """
-    table = observations()
+    table = archive.observations()
+    if table is None:
+        raise DataError(f"There is no list of {archive.radar} observations to search")
     if since:
         table = table[table["start"] >= since]
     if until:
         table = table[table["start"] < until]
     if near:
-        table = table.assign(distance=distances(table, *near))
+        table = table.assign(distance=RADII[archive.body] * distances(table, *near))
         table = table[table["distance"] <= within].sort_values("distance", kind="stable")
     return table.reset_index(drop=True)

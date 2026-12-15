@@ -2,6 +2,7 @@
 
 import hashlib
 import shutil
+import signal
 
 import numpy as np
 import pandas as pd
@@ -9,7 +10,8 @@ import pytest
 import rasterio
 from affine import Affine
 
-from simc import cache, cli, pds
+from simc import cache, cli
+from simc.archives import SHARAD, maps, sharad
 
 ID = "s_00168901"
 
@@ -30,25 +32,26 @@ def cached(mars, tmp_path, monkeypatch):
     for path in list(folder.glob("*/*")):
         path.with_name(path.name + ".sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest())
 
-    def terrain(_points, _reach, *, like_archive=False):
+    def terrain(_track, _reach, *, like_archive=False):
         path = tmp_path / f"terrain_{like_archive}.tif"
         shutil.copy(mars.terrain, path)
         if like_archive:
             with rasterio.open(path, "r+") as file:
-                file.transform = file.transform @ Affine.translation(*pds.ARCHIVE_PLACEMENT)
+                file.transform = file.transform @ Affine.translation(*maps.ARCHIVE_PLACEMENT)
         return path
 
-    monkeypatch.setattr(pds, "mola", terrain)
-    monkeypatch.setattr(pds.Observation, "radar_image", lambda _: np.full((3600, 80), 1e-5))
+    monkeypatch.setattr(sharad, "mola_along", terrain)
+    monkeypatch.setattr(SHARAD, "radar_image", lambda _: np.full((3600, 80), 1e-5))
     return folder
 
 
 @pytest.mark.usefixtures("cached")
-def test_run_writes_the_outputs_of_the_instrument(tmp_path):
+def test_run_makes_a_folder_for_the_observation(tmp_path, capsys):
     assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1"]) == 0
-    names = {path.name.removeprefix(f"{ID}_geom_") for path in (tmp_path / "out").iterdir()}
+    names = {path.name for path in (tmp_path / "out" / ID).iterdir()}
     assert {"combined.img", "combinedAdj.png", "echomap.tif", "nadir.csv", "firstReturn.csv"} <= names
     assert "overlay.png" in names
+    assert capsys.readouterr().out == f"Done. Look at {tmp_path / 'out' / ID / 'overlay.png'} first\n"
 
 
 @pytest.mark.usefixtures("cached")
@@ -56,10 +59,10 @@ def test_run_works_without_the_radar_image(tmp_path, monkeypatch, caplog):
     def missing(_):
         raise cache.DataError("radar image does not exist")
 
-    monkeypatch.setattr(pds.Observation, "radar_image", missing)
+    monkeypatch.setattr(SHARAD, "radar_image", missing)
     assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1"]) == 0
     assert "No overlay: radar image does not exist" in caplog.text
-    assert not list((tmp_path / "out").glob("*overlay*"))
+    assert not list((tmp_path / "out").rglob("*overlay*"))
 
 
 def test_fetch_names_the_files(cached, capsys):
@@ -93,4 +96,28 @@ def test_cache_commands(cached, capsys):
 @pytest.mark.parametrize("command", [["run", "s_1"], ["fetch", "mars"], ["validate", "e_08700"]])
 def test_unusable_observation_is_an_error(command, capsys):
     assert cli.main(command) == 2
-    assert "simc: error:" in capsys.readouterr().err
+    assert capsys.readouterr().err.startswith("Error: ")
+
+
+def test_unknown_observation_is_explained(monkeypatch, capsys):
+    def missing(_):
+        raise cache.MissingError("https://example.org/s_99999901_geom.tab does not exist")
+
+    monkeypatch.setattr(SHARAD, "track", missing)
+    assert cli.main(["run", "s_99999901"]) == 2
+    error = capsys.readouterr().err
+    assert "no observation s_99999901" in error
+    assert "https" not in error
+
+
+def test_ctrl_c_stops_without_a_traceback(monkeypatch, capsys):
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    before = signal.getsignal(signal.SIGINT)
+    monkeypatch.setattr(SHARAD, "track", interrupted)
+    try:
+        assert cli.main(["run", ID]) == 130
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert "Stopped." in capsys.readouterr().err
