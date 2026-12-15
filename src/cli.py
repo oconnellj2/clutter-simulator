@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from simc import __version__, config, data, pipeline, validation
+from . import __version__, config, data, pipeline, validation
 
 COMMANDS = ("run", "fetch", "validate", "cache")
 
@@ -26,7 +26,7 @@ def _simulate_parser() -> argparse.ArgumentParser:
         description="Simulate radar surface clutter from your own files.",
         epilog=f"Other commands: {', '.join(COMMANDS)}. See simc COMMAND --help.",
     )
-    parser.add_argument("config", help="config file (.ini), or the name of a bundled one such as sharad_fpb")
+    parser.add_argument("config", help="settings file (.toml or .ini), or an instrument such as sharad_fpb")
     parser.add_argument("-n", dest="navigation", help="track file, instead of navPath in the config")
     parser.add_argument("-d", dest="terrain", help="terrain file, instead of demPath in the config")
     parser.add_argument("-o", dest="output", help="output folder, instead of outPath in the config")
@@ -41,7 +41,7 @@ def _command_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="simulate a SHARAD or MARSIS observation with data from the PDS")
     run.add_argument("observation", help="ID such as s_00168901 (SHARAD) or e_08700 (MARSIS)")
-    run.add_argument("-c", "--config", help="config file, or the name of a bundled one")
+    run.add_argument("-c", "--config", help="settings file, or the name of an instrument")
     run.add_argument("-o", "--output", default="output", help="output folder (default: %(default)s)")
     _add_run_options(run)
 

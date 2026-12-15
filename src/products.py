@@ -8,9 +8,9 @@ from affine import Affine
 from numpy.typing import NDArray
 from rasterio.windows import Window
 
-from simc.config import Config
-from simc.sim import Echoes
-from simc.terrain import Raster
+from .config import Config
+from .sim import Echoes
+from .terrain import Raster
 
 type Floats = NDArray[np.float64]
 type Bools = NDArray[np.bool_]

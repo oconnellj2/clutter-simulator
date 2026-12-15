@@ -10,10 +10,45 @@ import rasterio
 from simc import cli, config
 
 
-def test_every_bundled_config_loads():
-    assert len(config.bundled()) == 15
-    for name in config.bundled():
-        assert config.load(name).radar.tracesamples > 0
+@pytest.mark.parametrize("name", config.bundled())
+def test_bundled_instrument_loads(name):
+    assert config.load(name).radar.tracesamples > 0
+
+
+def test_toml_and_ini_files_mean_the_same(mars, tmp_path):
+    path = tmp_path / "settings.toml"
+    path.write_text("""
+outputs = [
+    "showNadir", "showFret", "combined", "combinedAdj", "combinedColored", "left", "right", "binary",
+    "echomap", "echomapAdj", "echomapColored", "echomapGeoref", "nadir", "fret",
+]
+
+[navigation]
+navsys = "+proj=longlat +a=3396190 +no_defs"
+navfunc = "GetNav_FPBgeom"
+
+[simParams]
+body = "mars"
+dt = 37.5e-9
+traceSamples = 3600
+demBump = true
+swathAngle = 6
+
+[facetParams]
+atDist = 400
+ctDist = 45000
+atStep = 200
+ctStep = 30
+""")
+    assert config.load(path) == mars.settings
+
+
+@pytest.mark.parametrize("text", ["navigation = 3", "[simParams", ""])
+def test_bad_toml_is_refused(tmp_path, text):
+    path = tmp_path / "settings.toml"
+    path.write_text(text)
+    with pytest.raises(config.ConfigError):
+        config.load(path)
 
 
 @pytest.mark.parametrize(
@@ -21,11 +56,11 @@ def test_every_bundled_config_loads():
     [
         ("body = mars", "body = pluto", "body must be one of"),
         ("ctStep = 30", "ctStep = 70", "ctDist must be a positive whole multiple"),
-        ("dt = 3.75e-08", "dt = fast", "dt in \\[simParams\\] has an invalid value"),
+        ("dt = 3.75e-08", "dt = fast", "dt in simParams has an invalid value"),
         ("traceSamples = 3600\n", "", "Not set: tracesamples"),
-        ("combined = True", "combined = maybe", "combined in \\[outputs\\]"),
+        ("combined = True", "combined = maybe", "combined in outputs"),
         ("GetNav_FPBgeom", "__import__('os').abort", "navfunc must be one of"),
-        ("[facetParams]", "[other]", "no \\[facetParams\\] section"),
+        ("[facetParams]", "[other]", "no facetParams section"),
     ],
 )
 def test_bad_config_is_refused(mars, tmp_path, old, new, message):

@@ -31,7 +31,7 @@ class Case:
 
     @property
     def terrain(self):
-        return self.folder / "dem.tif"
+        return DATA / ("earth" if self.name == "drone" else self.name) / "dem.tif"
 
     @property
     def settings(self):

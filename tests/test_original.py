@@ -1,6 +1,6 @@
 """The outputs must match the original simc on Mars, the Moon and Earth.
 
-The original's outputs are in tests/data, made by scripts/make_fixtures.py. Each test that
+The original's outputs are in tests/data, made by tests/make_fixtures.py. Each test that
 leaves something out names the mistake in the original that makes it differ.
 """
 

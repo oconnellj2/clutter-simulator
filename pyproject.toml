@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "simc"
@@ -12,29 +12,47 @@ license = "MIT"
 license-files = ["LICENSE.txt"]
 authors = [
     { name = "Michael Christoffersen", email = "mchristo28@gmail.com" },
+    { name = "James O'Connell", email = "jdo.info@pm.me" },
     { name = "Roberto Aguilar" },
-    { name = "James O'Connell" },
+    { name = "Brandon S. Tober" },
+]
+keywords = ["clutter", "Mars", "MARSIS", "planetary science", "radar", "SHARAD", "simulation"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Typing :: Typed",
 ]
 dependencies = [
     "affine>=3",
-    "h5py",
-    "numpy",
-    "pandas",
-    "pillow",
-    "platformdirs",
-    "pyproj",
-    "rasterio",
-    "requests",
-    "scikit-image",
-    "scipy",
-    "tqdm",
+    "h5py>=3.12",
+    "numpy>=2.1",
+    "pandas>=2.2.3",
+    "pillow>=11",
+    "platformdirs>=4.3",
+    "pyproj>=3.7",
+    "rasterio>=1.4.2",
+    "requests>=2.32.4",
+    "scipy>=1.14.1",
+    "tqdm>=4.66.3",
 ]
+
+[tool.setuptools]
+packages = ["simc"]
+package-dir = { simc = "src" } # src/cli.py is installed as simc.cli
+package-data = { simc = ["*.toml", "py.typed"] }
 
 [project.scripts]
 simc = "simc.cli:main"
 
 [project.urls]
 Repository = "https://github.com/oconnellj2/clutter-simulator"
+Changelog = "https://github.com/oconnellj2/clutter-simulator/blob/main/CHANGELOG.md"
 Upstream = "https://github.com/lpl-tapir/simc"
 
 [dependency-groups]
@@ -42,27 +60,23 @@ dev = ["mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-requests",
 
 [tool.ruff]
 line-length = 110
-extend-exclude = ["src/simc/curve.py"]
 
 [tool.ruff.lint]
+isort.known-first-party = ["simc"]
 select = ["A", "ARG", "B", "C4", "E", "F", "I", "N", "NPY", "PERF", "PL", "PT", "PTH", "RET", "RUF", "S", "SIM", "UP", "W"]
 ignore = ["PLR0913", "PLR0917", "PLR2004"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
-"scripts/*" = ["ARG001", "S101", "S603", "S607"]
+"tests/make_fixtures.py" = ["ARG001", "S603", "S607"]
 
 [tool.mypy]
 strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["affine", "h5py", "rasterio.*", "scipy.*", "skimage.*"]
+module = ["affine", "h5py", "rasterio.*", "scipy.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "simc.output"
-disallow_untyped_calls = false # scikit-image
 
 [tool.pytest.ini_options]
 addopts = "-m 'not network'"

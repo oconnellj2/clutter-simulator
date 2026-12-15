@@ -2,16 +2,9 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy", "pandas", "rasterio", "h5py", "pillow", "requests"]
 # ///
-"""Rebuild the test fixtures in tests/data.
+"""Rebuild tests/data: terrain, tracks and what the original simc made of them.
 
-Each case holds a small piece of real terrain, a flight track, a config file and
-the output of the original simc (lpl-tapir/simc at UPSTREAM) for those inputs.
-The Mars case also holds the matching columns of the simulation that NASA's
-Planetary Data System (PDS) archives.
-
-    uv run scripts/make_fixtures.py
-
-The Mars and Earth terrain downloads take about 200 MB, kept in a temporary folder.
+Downloads about 200 MB to a temporary folder.
 """
 
 import subprocess
@@ -28,7 +21,7 @@ from rasterio.transform import from_origin
 from rasterio.windows import Window
 
 UPSTREAM = "f0614130b1a8b1e1da070c1b7aa009d7cce2b679"
-DATA = Path(__file__).parent.parent / "tests" / "data"
+DATA = Path(__file__).parent / "data"
 PDS = "https://pds-geosciences.wustl.edu"
 RADARGRAMS = f"{PDS}/mro/mro-m-sharad-5-radargram-v2/mrosh_2101/data"
 SIMULATIONS = f"{PDS}/mro/urn-nasa-pds-mro_sharad_simulations/data"
@@ -87,7 +80,7 @@ def cylindrical(radius):
 
 
 def mars(work, case):
-    """SHARAD orbit 1689, observation 01, over MOLA radius. The archived product is the reference."""
+    """Real track s_00168901 over MOLA, with the simulation that the PDS archives."""
     track = "s_00168901"
     download(f"{RADARGRAMS}/geom/{track[:6]}xx/{track}_geom.tab", work / "track.tab")
     lines = (work / "track.tab").read_bytes().splitlines(keepends=True)[:COLUMNS]
@@ -120,7 +113,7 @@ def mars(work, case):
 
 
 def moon(work, case):
-    """A made-up circular orbit 30 km above real LOLA terrain near Tycho crater."""
+    """Made-up orbit 30 km above Tycho crater, over LOLA."""
     first, count, width = (90 + 40) * 64, 8 * 64, 23040
     download(f"{LOLA}/ldem_64.img", work / "lola.img", first * width * 2, count * width * 2)
     heights = np.fromfile(work / "lola.img", "<i2").reshape(count, width) * np.float32(0.5)
@@ -150,7 +143,7 @@ def moon(work, case):
 
 
 def earth(work, case):
-    """A made-up flight over real USGS terrain at the Grand Canyon, with repeated fixes."""
+    """Made-up flight over the Grand Canyon, over USGS terrain, with a repeated position."""
     with rio.open(f"/vsicurl/{USGS}/n37w113/USGS_1_n37w113.tif") as dem:
         window = rio.windows.from_bounds(-112.25, 36.0, -112.0, 36.2, dem.transform)
         window = window.round_offsets().round_lengths()
@@ -176,9 +169,8 @@ def earth(work, case):
 
 
 def drone(work, case):
-    """A made-up drone flight with a dipole antenna, on the Earth terrain."""
-    (case / "dem.tif").write_bytes((case.parent / "earth" / "dem.tif").read_bytes())
-    with rio.open(case / "dem.tif") as dem:
+    """Made-up low flight with a dipole antenna, over the Earth terrain."""
+    with rio.open(DATA / "earth" / "dem.tif") as dem:
         latitude, longitude = np.linspace(36.10, 36.1006, 20), np.linspace(-112.12, -112.1194, 20)
         ground = np.array([v[0] for v in dem.sample(zip(longitude, latitude, strict=True))])
     pd.DataFrame({"lon": longitude, "lat": latitude, "hgt": ground.max() + 10.0}).to_csv(
@@ -194,7 +186,7 @@ def drone(work, case):
     )
 
 
-# Changes the Mars case makes to the original, as (file, old, new).
+# Changes to the original for the Mars case: file, old, new.
 MARS_PATCHES = (
     # The areoid raster only exists in the lab. The track file holds the same areoid radius.
     ("parseNav.py", '1000.0 * df["elev"] - 3396000.0 - zval', '1000.0 * df["elev"] - 1000.0 * df["marsRad"]'),
@@ -223,13 +215,13 @@ def install_upstream(work, name):
     return target / "bin" / "simc"
 
 
-def record(simc, case, track):
-    """Run the original on a case and keep every output in one file."""
+def record(simc, case, track, dem):
+    """Run the original and keep all its outputs in upstream.npz."""
     with tempfile.TemporaryDirectory() as folder:
         config_text = (case / "config.ini").read_text()
         Path(folder, "config.ini").write_text(config_text.replace("[paths]\n", "[paths]\nnavPath =\n"))
         subprocess.run(
-            [simc, Path(folder, "config.ini"), "-n", track, "-d", case / "dem.tif", "-o", folder],
+            [simc, Path(folder, "config.ini"), "-n", track, "-d", dem, "-o", folder],
             check=True,
             stdout=subprocess.DEVNULL,
         )
@@ -265,7 +257,8 @@ def main():
             case = DATA / build.__name__
             case.mkdir(parents=True, exist_ok=True)
             build(work, case)
-            record(patched if build is mars else original, case, case / track)
+            dem = (DATA / "earth" if build is drone else case) / "dem.tif"
+            record(patched if build is mars else original, case, case / track, dem)
             size = sum(path.stat().st_size for path in case.iterdir())
             print(f"{case.name}: {size / 1e6:.1f} MB")
 

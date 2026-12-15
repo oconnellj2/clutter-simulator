@@ -13,7 +13,7 @@ from affine import Affine
 from numpy.typing import NDArray
 from rasterio.windows import Window
 
-from simc.navigation import geocentric
+from .navigation import geocentric
 
 type Floats = NDArray[np.float64]
 type Bools = NDArray[np.bool_]

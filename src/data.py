@@ -21,7 +21,7 @@ from requests.adapters import HTTPAdapter
 from tqdm import tqdm
 from urllib3 import Retry
 
-from simc import navigation
+from . import navigation
 
 PDS = "https://pds-geosciences.wustl.edu"
 RADARGRAMS = f"{PDS}/mro/mro-m-sharad-5-radargram-v2/mrosh_2101/data"
@@ -190,6 +190,7 @@ class Observation:
 
 ROWS, COLUMNS = 5632, 11520  # pixels in a MOLA tile, 44 by 90 degrees
 # How far the terrain of the PDS simulations lies east and south of the MOLA label, in pixels.
+# Measured from their nadir heights. The cause is unknown, and the USGS mosaic agrees with the label.
 ARCHIVE_PLACEMENT = (2, 0.5)
 TILE_ROWS = ("88n", "44n", "00n", "44s")
 
@@ -219,7 +220,7 @@ def mola(points: Iterable[tuple[float, float]], reach: float, *, like_archive: b
     """Martian radius from MOLA, 128 pixels per degree, minus 3,396,000 m.
 
     Downloads the tiles around the points. The returned file refers to all 16 tiles. The option
-    like_archive moves the terrain to where the PDS simulations have it. See docs/validation.md.
+    like_archive moves the terrain to where the PDS simulations have it.
     """
     for tile in sorted(mola_tiles(points, reach)):
         for suffix in ("lbl", "img"):

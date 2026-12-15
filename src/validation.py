@@ -1,4 +1,4 @@
-"""Compare simulations with the ones that the PDS archives. See docs/validation.md.
+"""Compare simulations with the ones that the PDS archives.
 
 The archive used a terrain model that is not public. Its heights differ from MOLA by up to some
 tens of meters, which changes slowly along a track and moves all echoes of a column up or down together.
@@ -31,6 +31,7 @@ class Comparison:
 
     @property
     def passed(self) -> bool:
+        # Chosen after seeing results. The terrain models differ too much for stricter limits.
         return self.first_spread <= 5 and self.correlation >= 0.96 and abs(self.power_ratio - 1) <= 0.02
 
     def __str__(self) -> str:

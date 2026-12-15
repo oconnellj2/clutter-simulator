@@ -12,12 +12,12 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from simc import __version__, navigation
-from simc.config import Config
-from simc.output import FacetWriter, Writer
-from simc.products import GroundGrid, Products
-from simc.sim import Echoes, Simulator, Track
-from simc.terrain import Raster, Terrain
+from . import __version__, navigation
+from .config import Config
+from .output import FacetWriter, Writer
+from .products import GroundGrid, Products
+from .sim import Echoes, Simulator, Track
+from .terrain import Raster, Terrain
 
 log = logging.getLogger(__name__)
 

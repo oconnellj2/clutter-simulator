@@ -18,9 +18,9 @@ import numpy as np
 import scipy.interpolate
 from numpy.typing import NDArray
 
-from simc.config import FacetGrid, Radar
-from simc.navigation import Navigation
-from simc.terrain import Terrain
+from .config import FacetGrid, Radar
+from .navigation import Navigation
+from .terrain import Terrain
 
 type Floats = NDArray[np.float64]
 type Ints = NDArray[np.int64]

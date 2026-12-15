@@ -1,17 +1,18 @@
-"""Read and check simulation config files."""
+"""Read and check simulation settings."""
 
 import configparser
 import logging
+import tomllib
 from dataclasses import dataclass, field, fields
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
-from simc.navigation import READERS
+from .navigation import READERS
 
 log = logging.getLogger(__name__)
 
 BOOLEANS = {"true": True, "t": True, "false": False, "f": False}
-
 
 # What demInterp accepts. The original only had False and True.
 INTERPOLATIONS = {
@@ -24,7 +25,7 @@ INTERPOLATIONS = {
 
 
 class ConfigError(ValueError):
-    """The config file cannot be used."""
+    """The settings cannot be used."""
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ class Navigation:
 
 @dataclass(frozen=True)
 class Radar:
-    """The [simParams] section."""
+    """The simParams section."""
 
     body: str
     dt: float  # seconds per sample
@@ -80,7 +81,7 @@ class Radar:
 
 @dataclass(frozen=True)
 class FacetGrid:
-    """The [facetParams] section, in meters. Distances go to each side of the platform."""
+    """The facetParams section, in meters. Distances go to each side of the platform."""
 
     atdist: float
     ctdist: float
@@ -105,7 +106,7 @@ class FacetGrid:
 
 @dataclass(frozen=True)
 class Outputs:
-    """The [outputs] section. Every output is off unless the config file turns it on."""
+    """Which files to write."""
 
     shownadir: bool = False
     showfret: bool = False
@@ -140,20 +141,44 @@ class Config:
     outpath: str | None = None
 
 
-# Settings of older config files that have no effect.
+# What to write if a .toml file does not say.
+STANDARD_OUTPUTS = (
+    *("showNadir", "showFret", "combined", "combinedAdj", "left", "right", "binary"),
+    *("echomap", "echomapAdj", "nadir", "fret"),
+)
+
+# Settings of simc 1 that have no effect.
 RETIRED = {"centerplane", "red"}
 
 
-def _section[T](parser: configparser.ConfigParser, name: str, cls: type[T]) -> T:
-    if not parser.has_section(name):
-        raise ConfigError(f"The config file has no [{name}] section")
+type Sections = dict[str, dict[str, str]]  # every setting as text, with lower-case names
+
+
+def _from_toml(table: dict[str, Any]) -> Sections:
+    outputs = dict.fromkeys(table.get("outputs", STANDARD_OUTPUTS), True)
+    return {
+        name: {key.lower(): str(value) for key, value in section.items()}
+        for name, section in (table | {"outputs": outputs}).items()
+    }
+
+
+def _from_ini(text: str) -> Sections:
+    """The config files of simc 1."""
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(text)
+    return {name: dict(parser.items(name)) for name in parser.sections()}
+
+
+def _section[T](sections: Sections, name: str, cls: type[T]) -> T:
+    if name not in sections:
+        raise ConfigError(f"The config file has no {name} section")
     known = {f.name: f.type for f in fields(cls)}  # type: ignore[arg-type]
     values: dict[str, object] = {}
-    for key, text in parser.items(name):
+    for key, text in sections[name].items():
         if key in RETIRED:
             continue
         if key not in known:
-            log.warning("Ignoring unknown setting %r in [%s]", key, name)
+            log.warning("Ignoring unknown setting %r in %s", key, name)
             continue
         try:
             if known[key] is bool:
@@ -165,41 +190,41 @@ def _section[T](parser: configparser.ConfigParser, name: str, cls: type[T]) -> T
             else:
                 values[key] = known[key](text)  # type: ignore[operator]
         except (KeyError, ValueError):
-            raise ConfigError(f"{key} in [{name}] has an invalid value: {text!r}") from None
+            raise ConfigError(f"{key} in {name} has an invalid value: {text!r}") from None
     try:
         return cls(**values)
     except TypeError:
         missing = [f.name for f in fields(cls) if f.name not in values]  # type: ignore[arg-type]
-        raise ConfigError(f"[{name}] is missing a setting. Not set: {', '.join(missing)}") from None
+        raise ConfigError(f"{name} is missing a setting. Not set: {', '.join(missing)}") from None
 
 
-def bundled() -> dict[str, Path]:
-    """Config files that come with simc, by name."""
-    return {Path(str(f)).stem: Path(str(f)) for f in files("simc").joinpath("configs").iterdir()}
+def bundled() -> dict[str, dict[str, Any]]:
+    """The settings in instruments.toml, by name."""
+    return tomllib.loads(files("simc").joinpath("instruments.toml").read_text())
 
 
-def load(path: str | Path) -> Config:
-    """Read a config file, or the bundled one with that name."""
-    path = Path(path)
-    if not path.is_file():
-        path = bundled().get(str(path), path)
-    parser = configparser.ConfigParser(interpolation=None)
+def load(source: str | Path) -> Config:
+    """Read a .toml file, an .ini file of simc 1, or the bundled settings with that name."""
+    path, instruments = Path(source), bundled()
     try:
-        with path.open() as file:
-            parser.read_file(file)
-    except FileNotFoundError:
-        names = ", ".join(sorted(bundled()))
-        raise ConfigError(f"{path} is neither a file nor a bundled config ({names})") from None
-    except configparser.Error as error:
-        raise ConfigError(f"Cannot parse {path}: {error}") from None
-    paths = {key: text or None for key, text in parser.items("paths")} if parser.has_section("paths") else {}
+        if path.is_file():
+            text = path.read_text()
+            sections = _from_toml(tomllib.loads(text)) if path.suffix == ".toml" else _from_ini(text)
+        elif str(source) in instruments:
+            sections = _from_toml(instruments[str(source)])
+        else:
+            names = ", ".join(instruments)
+            raise ConfigError(f"{source} is neither a file nor a bundled instrument ({names})")
+    except (tomllib.TOMLDecodeError, configparser.Error, AttributeError) as error:
+        raise ConfigError(f"Cannot parse {source}: {error}") from None
+    paths = {key: text or None for key, text in sections.get("paths", {}).items()}
     if paths.get("sigpath"):
         log.warning("Ignoring sigPath. Coherent simulation was never finished.")
     return Config(
-        navigation=_section(parser, "navigation", Navigation),
-        radar=_section(parser, "simParams", Radar),
-        grid=_section(parser, "facetParams", FacetGrid),
-        outputs=_section(parser, "outputs", Outputs),
+        navigation=_section(sections, "navigation", Navigation),
+        radar=_section(sections, "simParams", Radar),
+        grid=_section(sections, "facetParams", FacetGrid),
+        outputs=_section(sections, "outputs", Outputs),
         navpath=paths.get("navpath"),
         dempath=paths.get("dempath"),
         outpath=paths.get("outpath"),

@@ -8,14 +8,14 @@ import h5py
 import numpy as np
 import pyproj
 import rasterio
-import skimage.transform
+import scipy.ndimage
 from numpy.typing import NDArray
 from PIL import Image
 
-from simc.config import BODIES, Config
-from simc.curve import curve
-from simc.products import GroundGrid, Products
-from simc.sim import Echoes, Track
+from .config import BODIES, Config
+from .curve import CURVE
+from .products import GroundGrid, Products
+from .sim import Echoes, Track
 
 type Floats = NDArray[np.float64]
 
@@ -45,8 +45,16 @@ def _save_image(path: Path, *channels: Floats) -> None:
     Image.fromarray(np.dstack((red, green, blue)).astype(np.uint8)).save(path)
 
 
+def _resized(image: Floats, shape: tuple[int, int]) -> Floats:
+    """Resize with linear interpolation, blurred first where the image shrinks."""
+    factors = np.divide(image.shape, shape)
+    blurred = scipy.ndimage.gaussian_filter(image, np.maximum(0, (factors - 1) / 2), mode="mirror")
+    resized: Floats = scipy.ndimage.zoom(blurred, 1 / factors, order=1, mode="mirror", grid_mode=True)
+    return resized.clip(image.min(), image.max())
+
+
 class Writer:
-    """Writes the outputs that the config asks for. File names start with the name of the track file."""
+    """Writes the files that the settings ask for."""
 
     def __init__(self, config: Config, track: Track, prefix: str) -> None:
         self.config, self.track, self.prefix = config, track, prefix
@@ -74,7 +82,7 @@ class Writer:
         if outputs.nadir:
             self._save_locations("nadir.csv", nadir)
         if outputs.combinedadj or outputs.combinedcolored:
-            adjusted = np.array(curve)[_scaled(combined).astype(np.uint8)] * 255
+            adjusted = CURVE[_scaled(combined).astype(np.uint8)] * 255
             if outputs.combinedadj:
                 self._save_adjusted(adjusted, first, nadir)
             if outputs.combinedcolored:
@@ -122,7 +130,7 @@ class Writer:
         spacing = np.linalg.norm(np.diff(self.position, axis=0), axis=1).mean()
         squeeze = grid.ctstep / spacing
         shape = int(np.floor(len(echo_map) * squeeze)) + 1, echo_map.shape[1]
-        image = skimage.transform.resize(echo_map, shape)
+        image = _resized(echo_map, shape)
 
         lit = image != 0
         if lit.any():
@@ -142,7 +150,7 @@ class Writer:
         Image.fromarray(colored).save(self.path("echomapAdj.png"))
 
         if self.config.outputs.echomapcolored:
-            angles = skimage.transform.resize(products.angle_map[:, column], shape)
+            angles = _resized(products.angle_map[:, column], shape)
             angles /= 4 * grid.atdist / grid.atstep  # facets at each cross-track distance
             swath = self.config.radar.swathangle
             inside = angles < swath / 2

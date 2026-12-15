@@ -1,0 +1,121 @@
+# Settings for each instrument. Use one by name, as in "simc sharad_fpb -n TRACK -d TERRAIN -o FOLDER".
+#
+# For your own settings, copy the lines below a [name] into a new .toml file and leave the [name] out.
+#
+# navigation   navfunc is the format of the track file, navsys its coordinate system
+# simParams    dt is the length of a time sample in seconds, traceSamples how many there are.
+#              demBump uses the nearest edge pixel beyond the edge of the terrain.
+#              demInterp is false for steps, "cells" for straight lines between pixels, or true for a
+#              cubic surface. swathAngle is the part to color as the center, in degrees.
+# facetParams  at is along the track and ct across it, in meters
+# outputs      without this line: showNadir, showFret, combined, combinedAdj, left, right,
+#              binary, echomap, echomapAdj, nadir, fret
+
+# 500 km above Earth
+[arise]
+navigation = { navsys = "+proj=geocent +R=6378137 +no_defs", navfunc = "GetNav_ARISE" }
+simParams = { body = "earth", dt = 37.5e-9, traceSamples = 3600 }
+facetParams = { atDist = 300, ctDist = 75000, atStep = 100, ctStep = 30 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combinedColored", "combined", "left", "right", "binary",
+    "echomap", "echomapAdj", "echomapColored", "nadir", "fret",
+]
+
+[bsi_airipr]
+navigation = { navsys = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", navfunc = "GetNav_ghogHDF" }
+simParams = { body = "earth", dt = 8e-9, traceSamples = 1000, demBump = true }
+facetParams = { atDist = 2000, ctDist = 2000, atStep = 20, ctStep = 20 }
+outputs = ["binary"]
+
+# MALA GeoDrone 80 carried by a drone
+[dji_mala]
+navigation = { navsys = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", navfunc = "GetNav_DJI" }
+simParams = { body = "earth", dt = 0.78125e-9, traceSamples = 768, antenna_pattern = "half_wave_dipole" }
+facetParams = { atDist = 100, ctDist = 100, atStep = 0.5, ctStep = 0.5 }
+outputs = ["combinedAdj", "left", "right", "binary", "nadir", "fret"]
+
+# 30 km above the Moon
+[lrs]
+navigation = { navsys = "+proj=geocent +a=1737400 +b=1737400 +no_defs", navfunc = "GetNav_LRS" }
+simParams = { body = "moon", dt = 37.5e-9, traceSamples = 5500 }
+facetParams = { atDist = 300, ctDist = 30000, atStep = 100, ctStep = 30 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combined", "combinedColored", "left", "right", "binary",
+    "echomap", "echomapAdj", "echomapColored", "nadir", "fret",
+]
+
+# MARSIS on Mars Express
+[marsis]
+navigation = { navsys = "+proj=geocent +a=3396190 +no_defs", navfunc = "GetNav_MARSIS" }
+simParams = { body = "mars", dt = 7.142857142857143e-07, traceSamples = 512, demBump = true, demInterp = true }
+facetParams = { atDist = 8000, ctDist = 200000, atStep = 1000, ctStep = 500 }
+
+# 50 km above Ceres
+[matisse_ceres]
+navigation = { navsys = "+proj=longlat +R=470000 +no_defs", navfunc = "GetNav_MatisseCeres" }
+simParams = { body = "ceres", dt = 37.5e-9, traceSamples = 3600, demBump = true, swathAngle = 5 }
+facetParams = { atDist = 300, ctDist = 30000, atStep = 30, ctStep = 10 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combined", "combinedColored", "left", "right", "binary",
+    "echomap", "echomapAdj", "echomapColored", "nadir", "fret",
+]
+
+# Airborne surveys of Alaska
+[oib_ak]
+navigation = { navsys = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", navfunc = "GetNav_akHDF" }
+simParams = { body = "earth", dt = 10e-9, traceSamples = 5000, demBump = true }
+facetParams = { atDist = 6000, ctDist = 6000, atStep = 30, ctStep = 30 }
+outputs = ["binary"]
+
+# The same, with a smaller and finer grid
+[oib_ak_fast]
+navigation = { navsys = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", navfunc = "GetNav_akHDF" }
+simParams = { body = "earth", dt = 10e-9, traceSamples = 5000, demBump = true }
+facetParams = { atDist = 500, ctDist = 500, atStep = 10, ctStep = 10 }
+outputs = ["binary"]
+
+# Planned tracks over Alaska
+[oib_hypo]
+navigation = { navsys = "+proj=geocent +a=6378140 +b=6356750 +no_defs", navfunc = "GetNav_akHypo" }
+simParams = { body = "earth", dt = 10e-9, traceSamples = 5000, demBump = true }
+facetParams = { atDist = 6000, ctDist = 6000, atStep = 100, ctStep = 100 }
+outputs = ["combinedAdj", "binary", "nadir"]
+
+# SHARAD with terrain from CTX images
+[sharad_ctx]
+navigation = { navsys = "+proj=longlat +a=3396190 +no_defs", navfunc = "GetNav_FPBgeom_PDS" }
+simParams = { body = "mars", dt = 37.5e-9, traceSamples = 3600 }
+facetParams = { atDist = 400, ctDist = 30000, atStep = 40, ctStep = 5 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combined", "left", "right", "binary", "echomap",
+    "echomapAdj", "echomapGeoref", "nadir", "fret",
+]
+
+# SHARAD with MOLA terrain, close to the settings of the PDS archive
+[sharad_fpb]
+navigation = { navsys = "+proj=longlat +a=3396190 +no_defs", navfunc = "GetNav_FPBgeom" }
+simParams = { body = "mars", dt = 37.5e-9, traceSamples = 3600, demBump = true, demInterp = "cells", swathAngle = 6 }
+facetParams = { atDist = 400, ctDist = 45000, atStep = 200, ctStep = 30 }
+outputs = [
+    "showNadir", "showFret", "combinedAdj", "combined", "combinedColored", "left", "right", "binary",
+    "echomap", "echomapAdj", "echomapColored", "echomapGeoref", "nadir", "fret",
+]
+
+# SHARAD with terrain from HRSC images
+[sharad_hrsc]
+navigation = { navsys = "+proj=longlat +a=3396190 +no_defs", navfunc = "GetNav_FPBgeom" }
+simParams = { body = "mars", dt = 37.5e-9, traceSamples = 3600 }
+facetParams = { atDist = 400, ctDist = 45000, atStep = 50, ctStep = 30 }
+
+# The same, with a smaller and finer grid
+[sharad_hrsc_dt4]
+navigation = { navsys = "+proj=longlat +R=3396190 +no_defs", navfunc = "GetNav_FPBgeom" }
+simParams = { body = "mars", dt = 37.5e-9, traceSamples = 3600 }
+facetParams = { atDist = 200, ctDist = 36000, atStep = 25, ctStep = 15 }
+outputs = ["combinedAdj", "combined", "left", "right", "binary", "echomap", "echomapAdj"]
+
+# SHARAD tracks in the QDA format
+[sharad_qda]
+navigation = { navsys = "+proj=longlat +a=3396000 +b=3376000 +no_defs", navfunc = "GetNav_QDAetm" }
+simParams = { body = "mars", dt = 37.5e-9, traceSamples = 4096 }
+facetParams = { atDist = 200, ctDist = 45000, atStep = 200, ctStep = 30 }
