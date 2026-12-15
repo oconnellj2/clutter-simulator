@@ -1,591 +1,223 @@
-import sys
+"""Simulate the echoes of one radar column.
+
+The terrain around the platform is split into triangular facets. Each facet returns
+an echo with the two-way travel time to its center and the relative power of
+Choudhary, Holt and Kempf (2016), doi:10.1109/LGRS.2016.2581799:
+
+    power = (area * cos(incidence))^2 / range^4
+
+Only the travel times are physical. The power does not model the real surface.
+"""
+
+import math
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Self
 
 import numpy as np
-import pyproj
-import rasterio as rio
-import scipy
+import scipy.interpolate
+from numpy.typing import NDArray
+
+from simc.config import FacetGrid, Radar
+from simc.navigation import Navigation
+from simc.terrain import Terrain
+
+type Floats = NDArray[np.float64]
+type Ints = NDArray[np.int64]
+type Bools = NDArray[np.bool_]
 
 
-def sim(confDict, dem, nav, xform, demData, win, i):
-    atStep = confDict["facetParams"]["atstep"]
-    ctStep = confDict["facetParams"]["ctstep"]
-    atDist = confDict["facetParams"]["atdist"]
-    ctDist = confDict["facetParams"]["ctdist"]
-    atNum = atDist // atStep
-    ctNum = ctDist // ctStep
+@dataclass(frozen=True)
+class Track:
+    """The distinct positions of a flight, with the direction of travel at each of them."""
 
-    # Geotransform DEM x,y to pixel coordinates
-    gt = ~dem.window_transform(win)
+    position: Floats  # (n, 3)
+    datum: Floats  # (n,)
+    forward: Floats  # (n, 3) unit vectors
+    right: Floats  # (n, 3) unit vectors
+    column: Ints  # which position each column of the radar image uses
 
-    # Generate grid in xyz space
-    gx, gy, gz = genGrid(
-        nav, ctNum, atNum, atStep, ctStep, i
-    )
+    @classmethod
+    def build(cls, navigation: Navigation) -> Self:
+        moved = np.any(np.diff(navigation.position, axis=0) != 0, axis=1)
+        last_of_run = np.append(moved, True)
+        position = navigation.position[last_of_run]
+        forward = np.gradient(position, axis=0)
+        forward /= np.linalg.norm(forward, axis=1, keepdims=True)
+        right = np.cross(-position, forward)
+        right /= np.linalg.norm(right, axis=1, keepdims=True)
+        column = np.concatenate(([0], np.cumsum(moved)))
+        return cls(position, navigation.datum[last_of_run], forward, right, column)
 
-    if confDict["simParams"]["deminterp"]:
-        xres = (~gt)[0]
-        yres = (~gt)[4]
-        if xres != -yres:
-            print(
-                "Not able to handle DEM interpolation when xres != yres"
-            )
-            sys.exit(1)
+    def __len__(self) -> int:
+        return len(self.position)
 
-        demStep = np.sqrt(2) * xres
-        atNumCoarse = np.ceil(atDist / demStep).astype(
-            np.int32
-        )
-        ctNumCoarse = np.ceil(ctDist / demStep).astype(
-            np.int32
-        )
-        gxC, gyC, gzC = genGrid(
-            nav,
-            ctNumCoarse,
-            atNumCoarse,
-            demStep,
-            demStep,
-            i,
+    def piece(self, part: slice) -> Self:
+        """Some consecutive positions, with the directions of travel of the whole track."""
+        distinct = self.position[part]
+        return type(self)(
+            distinct, self.datum[part], self.forward[part], self.right[part], np.arange(len(distinct))
         )
 
-        # Transform coarse grid to dem CRS
-        gtx, gty, gtz = xform.transform(
-            gxC, gyC, gzC, direction="FORWARD"
+    def grid(self, i: int, along: Floats, across: Floats) -> Floats:
+        """Body-fixed points around position i, (3, along, across), at offsets in meters."""
+        rows = self.position[i, :, None] + self.forward[i, :, None] * along
+        columns = self.right[i, :, None] * across
+        return rows[:, :, None] + columns[:, None, :]
+
+    def footprint(self, grid: FacetGrid) -> Floats:
+        """Corners and edge centers of every position's grid, (3, points)."""
+        along = np.array([grid.atdist, 0, -grid.atdist])
+        across = np.array([-grid.ctdist, 0, grid.ctdist])
+        points = [self.grid(i, along, across).reshape(3, -1) for i in range(len(self))]
+        return np.concatenate(points, axis=1)
+
+
+@dataclass(frozen=True)
+class Echoes:
+    """The echoes of every usable facet around one platform position."""
+
+    power: Floats
+    range: Floats  # meters
+    center: Floats  # (3, facets), body-fixed
+    facet: Ints  # index among all facets of the grid
+    across: Ints  # cross-track index, from left to right
+    is_right: Bools
+    platform: Floats
+    forward: Floats
+    below: Floats  # center of the grid on the ground
+
+    @cached_property
+    def look_angle(self) -> Floats:
+        """Degrees between the directions to the facet and to the center of the body."""
+        ray = self.platform[:, None] - self.center
+        cosine = self.platform @ ray / (np.linalg.norm(self.platform) * self.range)
+        return np.degrees(np.arccos(np.clip(cosine, -1, 1)))
+
+    @cached_property
+    def azimuth(self) -> Floats:
+        """Degrees clockwise from the direction of travel, seen from above."""
+        offset = self.center - self.below[:, None]
+        cosine = self.forward @ offset / np.linalg.norm(offset, axis=0)
+        angle = np.degrees(np.arccos(np.clip(cosine, -1, 1)))
+        return np.where(self.is_right, angle, 360 - angle)
+
+
+class Simulator:
+    def __init__(self, track: Track, terrain: Terrain, radar: Radar, grid: FacetGrid) -> None:
+        self.track, self.terrain, self.radar = track, terrain, radar
+        along = np.arange(grid.along, -grid.along - 1, -1)
+        across = np.arange(-grid.across, grid.across + 1)
+        self.along: Floats = along.astype(np.float64) * grid.atstep
+        self.across: Floats = across.astype(np.float64) * grid.ctstep
+        cells = np.broadcast_to(np.arange(2 * grid.across), (2 * grid.along, 2 * grid.across))
+        self.cell_across = np.tile(cells.ravel(), 2)
+        self.cell_is_right = self.cell_across >= grid.across
+        self.middle = (grid.along, grid.across)
+        # A coarser grid, so that interpolation starts from about one sample for each terrain pixel.
+        step = math.sqrt(2) * terrain.raster.pixel_meters
+        rows, columns = int(np.ceil(grid.atdist / step)), int(np.ceil(grid.ctdist / step))
+        self.coarse_along: Floats = np.arange(rows, -rows - 1, -1, dtype=np.float64) * step
+        self.coarse_across: Floats = np.arange(-columns, columns + 1, dtype=np.float64) * step
+
+    def surface(self, i: int) -> tuple[Floats, Bools]:
+        """The ground under the grid around position i, and where it has data."""
+        raster = self.terrain.raster
+        points = self.track.grid(i, self.along, self.across)
+        mapped = raster.project(points)
+        if self.radar.deminterp == "cubic":
+            heights, valid = self._cubic(i, mapped)
+        else:
+            heights, valid = self.terrain.sample(mapped)
+            if self.radar.deminterp == "cells":
+                heights = self._between_cells(mapped, heights, valid)
+        return raster.place(points, mapped, heights), valid
+
+    def _cubic(self, i: int, mapped: Floats) -> tuple[Floats, Bools]:
+        coarse = self.terrain.raster.project(self.track.grid(i, self.coarse_along, self.coarse_across))
+        samples, usable = self.terrain.sample(coarse)
+        if usable.sum() < 4:
+            return np.zeros(mapped.shape[1:]), np.zeros(mapped.shape[1:], bool)
+        heights = scipy.interpolate.griddata(
+            coarse[:2, usable].T, samples[usable], (mapped[0], mapped[1]), method="cubic"
         )
-    else:
-        # Transform to dem CRS and sample DEM
-        gtx, gty, gtz = xform.transform(
-            gx, gy, gz, direction="FORWARD"
-        )
+        valid = np.isfinite(heights)
+        return np.where(valid, heights, 0), valid
 
-    # Sample DEM
-    ix, iy = gt * (gtx, gty)
-    ix = ix.astype(np.int32)
-    iy = iy.astype(np.int32)
+    def _between_cells(self, mapped: Floats, heights: Floats, valid: Bools) -> Floats:
+        """Keep one height for each terrain pixel that a cross-track row passes, and draw lines between them.
 
-    valid = np.ones(ix.shape).astype(bool)
-    demz = np.zeros(ix.shape).astype(np.float32)
+        This is how the user guide of the PDS archive describes it. Without it, facets much smaller
+        than the terrain pixels turn slopes into stairs.
+        """
+        x, y = self.terrain.raster.pixels(mapped)
+        pixel = np.floor(y) * self.terrain.raster.width + np.floor(x)
+        every = np.arange(heights.shape[1])
+        smooth = np.empty_like(heights)
+        for row in range(len(heights)):
+            first = np.concatenate(([0], np.flatnonzero(np.diff(pixel[row])) + 1))
+            last = np.append(first[1:], len(every)) - 1
+            has_data = valid[row, first]
+            if not has_data.any():
+                smooth[row] = heights[row]
+                continue
+            middle = (first + last)[has_data] / 2
+            smooth[row] = np.interp(every, middle, heights[row, first[has_data]])
+        return smooth
 
-    # If dembump turned on, fix off dem values
-    if confDict["simParams"]["dembump"]:
-        ix[ix < 0] = 0
-        ix[ix > (demData.shape[1] - 1)] = (
-            demData.shape[1] - 1
-        )
-        iy[iy < 0] = 0
-        iy[iy > (demData.shape[0] - 1)] = (
-            demData.shape[0] - 1
-        )
-    else:
-        valid[ix < 0] = 0
-        valid[ix > (demData.shape[1] - 1)] = 0
-        valid[iy < 0] = 0
-        valid[iy > (demData.shape[0] - 1)] = 0
-
-    demz[valid] = demData[iy[valid], ix[valid]]
-
-    # Mark nodata vals as invalid
-    valid[demz == dem.nodata] = 0
-
-    # Interpolate coarse grid to fine if deminterp enabled
-    if confDict["simParams"]["deminterp"]:
-        gtxC = gtx[:]
-        gtyC = gty[:]
-
-        # Fine grid in DEM CRS
-        gtx, gty, gtz = xform.transform(
-            gx, gy, gz, direction="FORWARD"
-        )
-
-        xords = np.stack((gtxC, gtyC), axis=1)
-        xordsQ = np.stack((gtx, gty), axis=1)
-
-        demz = scipy.interpolate.griddata(
-            xords[valid],
-            demz[valid],
-            xordsQ,
-            method="cubic",
-        )
-
-        valid = np.ones(demz.shape).astype(bool)
-        valid[np.isnan(demz)] = 0
-        demz[np.isnan(demz)] = 0
-
-    # If there are no valid facets
-    if np.sum(valid) == 0:
-        return np.array([])
-    # Transform back to xyz for facet calcs
-    sx, sy, sz = xform.transform(
-        gtx, gty, demz, direction="INVERSE"
-    )
-
-    shape = (2 * int(atNum) + 1, 2 * int(ctNum) + 1)
-    sx = np.reshape(sx, shape)
-    sy = np.reshape(sy, shape)
-    sz = np.reshape(sz, shape)
-    valid = np.reshape(valid, shape)
-
-    surface = np.stack((sx, sy, sz), axis=0)
-    facets = genFacets(surface, valid)
-
-    center_plane = None
-    if confDict["simParams"]["centerplane"]:
-        center_plane = get_center_coordinates_plane(
-            facets, atDist, atStep, ctDist, ctStep
-        )
-
-    fcalc = calcFacetsFriis(
-        i,
-        facets,
-        nav["x"][i],
-        nav["y"][i],
-        nav["z"][i],
-        nav["uv"][i],
-        center_plane,
-        confDict["simParams"]["speedlight"],
-        confDict["simParams"]["antenna_pattern"],
-    )
-
-    if (
-        confDict["simParams"]["antenna_pattern"]
-        == "half_wave_dipole"
-    ):  # used for drone GPR only
-        # print("!!! Applying half wave dipole gain !!!")
-        fcalc = half_wave_dipole_gain(
-            fcalc,
-            (nav["x"][i], nav["y"][i], nav["z"][i]),
-            nav["uv"][i],
-        )
-
-    return fcalc
-
-
-def half_wave_dipole_gain(fcalc, xant, uant):
-    """
-    Scale facet powers with half wave dipole gain pattern.
-
-    Args:
-        fcalc: Array generated by calcFacetsFriis with facet position and power information
-        xant: (x, y, z) tuple with antenna position
-        uant: Vector along dipole axis (zero gain in this direction)
-
-    Returns:
-        fcalc array with power column modified based on half wave dipole antenna pattern
-    """
-
-    # Copy fcalc to avoid modifying original
-    fcalc_wrk = np.copy(fcalc)
-    # Translate coordinates to be centered on xant
-    fcalc_wrk[:, 5] -= xant[0]
-    fcalc_wrk[:, 6] -= xant[1]
-    fcalc_wrk[:, 7] -= xant[2]
-
-    # Find sin/cos of angle between dipole axis and vector to facet for dipole antenna pattern calc
-    c = np.dot(fcalc_wrk[:, 5:8], uant) / (
-        np.linalg.norm(fcalc_wrk[:, 5:8], axis=1)
-        * np.linalg.norm(uant)
-    )  # cosine of angle
-    s = np.sqrt(1 - c**2)  # sine of angle
-
-    # Apply half wave dipole gain
-    with np.errstate(divide="ignore"):
-        fcalc[:, 0] *= (np.cos((np.pi / 2) * c) / s) ** 2
-
-    # Fix s ~= 0 (0 deg or 180 deg)
-    eps = 1e-4  # just a guess...
-    mask = np.abs(s) < eps
-    fcalc[mask, 0] = 0
-    return fcalc
-
-
-def calcFacetsFriis(
-    i, f, px, py, pz, ua, center_plane, c, antenna_pattern
-):
-    # Calculate return power and twtt for facets
-    # Based on modified Friis transmission equation
-    # explained in Choudhary, Holt, Kempf 2016
-
-    # Array to hold output data
-    # Col 1 is power
-    # Col 2 is two way travel time
-    # Col 3 is empty
-    # Col 4 is whether the facet is to the right or left of the platform
-    # Col 5 is a flag for whether to use the facet
-    # Cols 6-8 hold x,y,z for the facet center
-    # Col 9 holds the facet's cross track index
-    # Col 10 holds the facet's angle of arrival
-    fcalc = np.zeros((f.shape[0], 11))
-
-    # Calc midpoints
-    mx = (f[:, 0] + f[:, 3] + f[:, 6]) / 3
-    my = (f[:, 1] + f[:, 4] + f[:, 7]) / 3
-    mz = (f[:, 2] + f[:, 5] + f[:, 8]) / 3
-
-    # Calc distances to platform/twtt
-    rx = px - mx
-    ry = py - my
-    rz = pz - mz
-
-    r = np.sqrt(rx**2 + ry**2 + rz**2)
-
-    if center_plane != None:
-        # Calculate angles of return
-        theta, phi = calculate_angles_of_return(
-            f,
-            px,
-            py,
-            pz,
-            rx,
-            ry,
-            rz,
-            mx,
-            my,
-            mz,
-            ua,
-            center_plane,
-        )
-
-    ## Calc area and normal vector
-    # Calc 2->1 vector
-    f[:, 3] = f[:, 0] - f[:, 3]  # x
-    f[:, 4] = f[:, 1] - f[:, 4]  # y
-    f[:, 5] = f[:, 2] - f[:, 5]  # z
-    # Calc 1->3 vector
-    f[:, 0] = f[:, 6] - f[:, 0]  # x
-    f[:, 1] = f[:, 7] - f[:, 1]  # y
-    f[:, 2] = f[:, 8] - f[:, 2]  # z
-    # Calc cross product
-    f[:, 6:9] = np.cross(f[:, 3:6], f[:, 0:3])
-    area = (
-        np.sqrt(f[:, 6] ** 2 + f[:, 7] ** 2 + f[:, 8] ** 2)
-        / 2
-    )
-
-    ## Calc power
-    # Dot product between facet center -> platform and normal to facet
-    ct = (rx * f[:, 6]) + (ry * f[:, 7]) + (rz * f[:, 8])
-    ct = ct / (r * area * 2)
-
-    fcalc[:, 0] = np.abs(
-        ((area * ct) ** 2) / (r**4)
-    )  # power
-
-    if (
-        antenna_pattern == "half_wave_dipole"
-    ):  # used for drone GPR only
-        # Using clip and percentile to avoid extreme values; without clipping the clutter simulations saturate and only the
-        # surface is visible. Further explanation from from Aguilar et al. (2025):
-        # One difference in the clutter simulations between orbital and drone-borne sounding
-        # radar is power decay between nadir and off-nadir. In the case of an orbiter like SHARAD, the
-        # spacecraft height (300 km) is greater than the time window in free space (40 km). Therefore,
-        # the effect of power decay between the nadir point and off-nadir reflectors, governed by the
-        # inverse square law, is negligible. In the case of DGPR, most of the power is reflected at the
-        # closest point since the flight altitude (< 10 m) is much smaller than the time window in free space (~ 100 m)
-        clip_percentile = 0.25
-        lower_clip_percentile, upper_clip_percentile = (
-            clip_percentile,
-            100 - clip_percentile,
-        )
-        fcalc[:, 0] = np.clip(
-            fcalc[:, 0],
-            np.percentile(
-                fcalc[:, 0], lower_clip_percentile
+    def echoes(self, i: int) -> Echoes:
+        ground, valid = self.surface(i)
+        platform = self.track.position[i]
+        # Each grid cell has an upper left and a lower right triangle.
+        corners = ground[:, :-1, :-1], ground[:, :-1, 1:], ground[:, 1:, :-1], ground[:, 1:, 1:]
+        upper_left, upper_right, lower_left, lower_right = corners
+        diagonal = upper_right + lower_left
+        center = np.stack((upper_left + diagonal, lower_right + diagonal), axis=1) / 3
+        normal = np.stack(
+            (
+                np.cross(upper_left - upper_right, lower_left - upper_left, axis=0),
+                np.cross(lower_right - lower_left, upper_right - lower_right, axis=0),
             ),
-            np.percentile(
-                fcalc[:, 0], upper_clip_percentile
-            ),
+            axis=1,
+        )
+        on_diagonal = valid[:-1, 1:] & valid[1:, :-1]
+        usable = np.stack((valid[:-1, :-1] & on_diagonal, valid[1:, 1:] & on_diagonal)).ravel()
+
+        center, normal = center.reshape(3, -1), normal.reshape(3, -1)
+        facet = np.arange(usable.size)
+        across, is_right = self.cell_across, self.cell_is_right
+        if not usable.all():
+            center, normal, facet = center[:, usable], normal[:, usable], facet[usable]
+            across, is_right = across[usable], is_right[usable]
+        ray = platform[:, None] - center
+        squared = np.einsum("ij,ij->j", ray, ray)
+        # The normal is twice the facet area long.
+        power = (np.einsum("ij,ij->j", ray, normal) / 2) ** 2 / squared**3
+        distance = np.sqrt(squared)
+        if self.radar.antenna_pattern == "half_wave_dipole" and power.size:
+            power = self._dipole(power, ray / distance, self.track.forward[i])
+        below = ground[:, *self.middle]
+        return Echoes(
+            power, distance, center, facet, across, is_right, platform, self.track.forward[i], below
         )
 
-    fcalc[:, 1] = 2 * r / c  # twtt
-    fcalc[:, 2] = f[:, 10]  # right or left
-    fcalc[:, 4] = 1  # use all facets for now
-    fcalc[:, 5] = mx  # Facet centers
-    fcalc[:, 6] = my
-    fcalc[:, 7] = mz
-    fcalc[:, 8] = f[
-        :, 11
-    ]  # Cross track indices for echo power map
-    if center_plane != None:
-        fcalc[:, 9] = theta
-        fcalc[:, 10] = phi
-    return fcalc
+    @staticmethod
+    def _dipole(power: Floats, ray: Floats, axis: Floats) -> Floats:
+        """Half-wave dipole gain with the dipole along the direction of travel.
 
+        A drone flies so low that the facets right below would outshine all others, so the
+        extreme 0.25% at both ends are clipped first, as in Aguilar et al. (2025).
+        """
+        power = np.clip(power, *np.percentile(power, [0.25, 99.75]))
+        cosine = axis @ ray
+        sine = np.sqrt(np.maximum(0, 1 - cosine**2))
+        along_axis = sine < 1e-4
+        gain = np.cos(np.pi / 2 * cosine) / np.where(along_axis, 1, sine)
+        return np.where(along_axis, 0, power * gain**2)
 
-def genGrid(nav, ctNum, atNum, atStep, ctStep, i):
-    # Generate XYZ grid
-    ua = (
-        nav["uv"][i] * atStep
-    )  # along track vector (forward)
-    uc = nav["ul"][i] * ctStep  # cross track vector (right)
-
-    # Use meshgrid to come up with vectors to grid points
-    ati = np.arange(atNum, -atNum - 1, -1)
-    cti = np.arange(-ctNum, ctNum + 1)
-    mgrd = np.meshgrid(cti, ati)
-
-    dATx = mgrd[1] * ua[0]
-    dATy = mgrd[1] * ua[1]
-    dATz = mgrd[1] * ua[2]
-
-    dCTx = mgrd[0] * uc[0]
-    dCTy = mgrd[0] * uc[1]
-    dCTz = mgrd[0] * uc[2]
-
-    dx = dATx + dCTx
-    dy = dATy + dCTy
-    dz = dATz + dCTz
-
-    # Add vectors to nav points to get grid
-    px = nav["x"][i]
-    py = nav["y"][i]
-    pz = nav["z"][i]
-    gx = dx + px
-    gy = dy + py
-    gz = dz + pz
-
-    return gx.flatten(), gy.flatten(), gz.flatten()
-
-
-def calcFacets(f, px, py, pz, c):
-    # Calculate return power and twtt for facets
-
-    # Array to hold output data
-    # Col 1 is power
-    # Col 2 is two way travel time
-    # Col 3 is empty
-    # Col 4 is whether the facet is to the right or left of the platform
-    # Col 5 is a flag for whether to use the facet
-    # Cols 6-8 hold x,y,z for the facet center
-    # Col 9 holds the facet's cross track index
-    fcalc = np.zeros((f.shape[0], 9))
-
-    # Calc midpoints
-    mx = (f[:, 0] + f[:, 3] + f[:, 6]) / 3
-    my = (f[:, 1] + f[:, 4] + f[:, 7]) / 3
-    mz = (f[:, 2] + f[:, 5] + f[:, 8]) / 3
-
-    # Calc distances to platform/twtt
-    rx = px - mx
-    ry = py - my
-    rz = pz - mz
-
-    r = np.sqrt(rx**2 + ry**2 + rz**2)
-
-    ## Calc area and normal vector
-    # Calc 2->1 vector
-    f[:, 3] = f[:, 0] - f[:, 3]  # x
-    f[:, 4] = f[:, 1] - f[:, 4]  # y
-    f[:, 5] = f[:, 2] - f[:, 5]  # z
-    # Calc 1->3 vector
-    f[:, 0] = f[:, 6] - f[:, 0]  # x
-    f[:, 1] = f[:, 7] - f[:, 1]  # y
-    f[:, 2] = f[:, 8] - f[:, 2]  # z
-    # Calc cross product
-    f[:, 6:9] = np.cross(f[:, 3:6], f[:, 0:3])
-    area = (
-        np.sqrt(f[:, 6] ** 2 + f[:, 7] ** 2 + f[:, 8] ** 2)
-        / 2
-    )
-
-    ## Calc power
-    # Dot product between facet center -> platform and normal to facet
-    ct = (rx * f[:, 6]) + (ry * f[:, 7]) + (rz * f[:, 8])
-    ct = ct / (r * area * 2)
-
-    fcalc[:, 0] = np.abs(
-        ((area * ct) ** 2) / (r**4)
-    )  # power
-    fcalc[:, 1] = 2 * r / c  # twtt
-    fcalc[:, 2] = f[:, 10]  # right or left
-    fcalc[:, 4] = 1  # use all facets for now
-    fcalc[:, 5] = mx  # Facet centers
-    fcalc[:, 6] = my
-    fcalc[:, 7] = mz
-    fcalc[:, 8] = f[
-        :, 11
-    ]  # Cross track indices for echo power map
-
-    return fcalc
-
-
-def genFacets(s, valid):
-    # Generate list of facets (f) from surface grid (s)
-    # Facets that contain a point that is not valid will
-    # not be evaluated later
-    h = s.shape[1]
-    w = s.shape[2]
-    nfacet = (w - 1) * (h - 1) * 2  # number of facets
-    qt = int(nfacet / 4)  # quarter
-    hf = int(nfacet / 2)  # half
-    tq = hf + qt  # three quarters
-
-    # Array to hold facet data
-    # Cols 1-9 hold (x1,y1,z1,x2,...,z3) of the facet corners
-    # Col 10 holds whether the facet is valid and should be evaluated
-    # Col 11 holds whether the facet is left or right side left is 0, right is 1
-    # Col 12 holds the cross-track index of the facet. This is for the echo power map
-    f = np.zeros((nfacet, 12))
-    fkeep = np.ones(nfacet).astype(bool)
-
-    # Ordering of points along axis 1 is important for cross product later
-    # Ordering of points along axis 0 is important for left/right side
-
-    atSlices = [
-        slice(0, h - 1),
-        slice(0, h - 1),
-        slice(1, h),
-        slice(1, h),
-        slice(1, h),
-        slice(0, h - 1),
-        slice(0, h - 1),
-        slice(0, h - 1),
-        slice(1, h),
-        slice(1, h),
-        slice(1, h),
-        slice(0, h - 1),
-    ]
-
-    ctSlices = [
-        slice(0, (w - 1) // 2),
-        slice(1, (w + 1) // 2),
-        slice(0, (w - 1) // 2),
-        slice(1, (w + 1) // 2),
-        slice(0, (w - 1) // 2),
-        slice(1, (w + 1) // 2),
-        slice((w - 1) // 2, w - 1),
-        slice((w + 1) // 2, w),
-        slice((w - 1) // 2, w - 1),
-        slice((w + 1) // 2, w),
-        slice((w - 1) // 2, w - 1),
-        slice((w + 1) // 2, w),
-    ]
-
-    lstSlices = [
-        slice(0, qt),
-        slice(qt, hf),
-        slice(hf, tq),
-        slice(tq, nfacet),
-    ]
-
-    for i in range(4):
-        for j in range(3):
-            f[lstSlices[i], 3 * j] = s[
-                0, atSlices[i * 3 + j], ctSlices[i * 3 + j]
-            ].flatten()  # X
-            f[lstSlices[i], 3 * j + 1] = s[
-                1, atSlices[i * 3 + j], ctSlices[i * 3 + j]
-            ].flatten()  # Y
-            f[lstSlices[i], 3 * j + 2] = s[
-                2, atSlices[i * 3 + j], ctSlices[i * 3 + j]
-            ].flatten()  # Z
-            fkeep[lstSlices[i]] &= valid[
-                atSlices[i * 3 + j], ctSlices[i * 3 + j]
-            ].flatten()
-
-    # Add in lr entry - l=0, r=1
-    f[0:hf, 10] = 0
-    f[hf:nfacet, 10] = 1
-
-    # Add in cross track indices for echo power map
-    hm0 = np.arange(0, h - 1)
-    wm0 = np.arange(0, (w - 1) // 2)
-    wm0, hm0 = np.meshgrid(wm0, hm0)
-    f[0:qt, 11] = wm0.flatten()
-    f[qt:hf, 11] = wm0.flatten()
-
-    hm1 = np.arange(0, h - 1)
-    wm1 = np.arange((w - 1) // 2, w - 1)
-    wm1, hm1 = np.meshgrid(wm1, hm1)
-    f[hf:tq, 11] = wm1.flatten()
-    f[tq:nfacet, 11] = wm1.flatten()
-
-    return f[fkeep]
-
-
-def calculate_angles_of_return(
-    f, px, py, pz, rx, ry, rz, mx, my, mz, ua, center_plane
-):
-    """
-    Calculate the angles of return (theta and phi) for each facet
-
-    Args:
-        px, py, pz: Navigation points
-        rx, ry, rz: Distance from the platform to the fact
-        mx, my, mz: Coordinate of the center of each facet
-        xant: (x, y, z) tuple with antenna position
-        center_plane: Center coordinates of the plane
-
-    Returns:
-        theta and phi
-    """
-    theta = calc_angle(-px, -py, -pz, -rx, -ry, -rz)
-
-    # obtaining the center of the plane from one of the corners of a facet in the center
-    cmx = mx - center_plane[0]
-    cmy = my - center_plane[1]
-    cmz = mz - center_plane[2]
-
-    # The following lines are just to print the fret and nadir coordinates in a specific CRS
-    """
-    print("center plane {}".format(center_plane))
-    lon, lat, elev = pyproj.transform(
-        "+proj=geocent +ellps=WGS84 +datum=WGS84 +no_defs", #"+proj=geocent +a=1737400 +b=1737400 +no_defs",
-        "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", #"+proj=longlat +a=1737400 +b=1737400 +no_defs",
-        center_plane[0],            
-        center_plane[1],
-        center_plane[2],
-    )
-    print("nadir lat: {} lon: {} elev: {} ".format(lat, lon,elev))
-    lon, lat, elev = pyproj.transform(
-        "+proj=geocent +ellps=WGS84 +datum=WGS84 +no_defs", #"+proj=geocent +a=1737400 +b=1737400 +no_defs",
-        "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", #"+proj=longlat +a=1737400 +b=1737400 +no_defs",
-        px,            
-        py,
-        pz,            
-    )
-    print("spacecraft lat: {} lon: {} elev: {} ".format(lat, lon,elev))
-    print("max {} {} {}".format(np.max(cmx), np.max(cmy), np.max(cmz)))
-    print("min {} {} {}".format(np.min(cmx), np.min(cmy), np.min(cmz)))
-    """
-    phi = calc_angle(ua[0], ua[1], ua[2], cmx, cmy, cmz)
-    phi[f[:, 10] == 0] = 360 - phi[f[:, 10] == 0]
-    return theta, phi
-
-
-"""
-Parameters
----------------
-rx: array of x components of the radii vector to the center of each facet
-ry: array of y components of the radii vector to the center of each facet
-rz: array of z components of the radii vector to the center of each facet
-"""
-
-
-def calc_angle(vx_p, vy_p, vz_p, vx_a, vy_a, vz_a):
-
-    # calc lenght of both vectors
-    mag1 = np.sqrt(vx_p**2 + vy_p**2 + vz_p**2)
-    mag2 = np.sqrt(vx_a**2 + vy_a**2 + vz_a**2)
-
-    dot_product = (
-        (vx_p * vx_a) + (vy_p * vy_a) + (vz_p * vz_a)
-    )
-    return np.degrees(
-        np.arccos(dot_product / (mag1 * mag2))
-    )
-
-
-def get_center_coordinates_plane(
-    f, atDist, atStep, ctDist, ctStep
-):
-    # obtaining the center of the plane from one of the corners of a facet in the center
-    # the corner 2 of the facet with the following index, is one of the 6 facets that contain the coordinates of the center of the plane
-
-    ctSteps = ctDist / ctStep
-    atSteps = atDist / atStep
-    center_facet_index = int(
-        ctSteps * atSteps + ctSteps - 1
-    )
-    cx = f[center_facet_index, 3]
-    cy = f[center_facet_index, 4]
-    cz = f[center_facet_index, 5]
-    return [cx, cy, cz]
+    def nadir(self) -> tuple[Floats, Bools]:
+        """The ground straight below each position, (3, n), and where it has data."""
+        points = self.track.position.T
+        mapped = self.terrain.raster.project(points)
+        heights, valid = self.terrain.sample(mapped)
+        return self.terrain.raster.place(points, mapped, heights), valid

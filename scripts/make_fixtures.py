@@ -76,8 +76,8 @@ def download(url, path, first=None, count=None):
 
 
 def write_dem(path, heights, crs, transform):
-    profile = dict(driver="GTiff", count=1, dtype=heights.dtype, crs=crs, transform=transform)
-    profile |= dict(height=heights.shape[0], width=heights.shape[1], nodata=-32768)
+    profile = {"driver": "GTiff", "count": 1, "dtype": heights.dtype, "crs": crs, "transform": transform}
+    profile |= {"height": heights.shape[0], "width": heights.shape[1], "nodata": -32768}
     with rio.open(path, "w", compress="deflate", predictor=1, **profile) as dem:
         dem.write(heights, 1)
 
@@ -112,7 +112,8 @@ def mars(work, case):
     (case / "config.ini").write_text(
         config(
             {"navsys": "+proj=longlat +a=3396190 +no_defs", "navfunc": "GetNav_FPBgeom"},
-            dict(dt=37.5e-9, traceSamples=3600, body="mars", demBump=True, demInterp=False, swathAngle=6),
+            {"dt": 37.5e-9}
+            | {"traceSamples": 3600, "body": "mars", "demBump": True, "demInterp": False, "swathAngle": 6},
             (400, 45000, 200, 30),
         )
     )
@@ -141,7 +142,8 @@ def moon(work, case):
     (case / "config.ini").write_text(
         config(
             {"navsys": "+proj=geocent +a=1737400 +b=1737400 +no_defs", "navfunc": "GetNav_LRS"},
-            dict(dt=37.5e-9, traceSamples=5500, body="moon", demBump=False, demInterp=True, swathAngle=6),
+            {"dt": 37.5e-9}
+            | {"traceSamples": 5500, "body": "moon", "demBump": False, "demInterp": True, "swathAngle": 6},
             (300, 30000, 100, 60),
         )
     )
@@ -166,7 +168,8 @@ def earth(work, case):
     (case / "config.ini").write_text(
         config(
             {"navsys": "+proj=longlat +datum=WGS84 +no_defs", "navfunc": "GetNav_akHDF"},
-            dict(dt=10e-9, traceSamples=5000, body="earth", demBump=True, demInterp=False, swathAngle=20),
+            {"dt": 10e-9}
+            | {"traceSamples": 5000, "body": "earth", "demBump": True, "demInterp": False, "swathAngle": 20},
             (600, 4500, 30, 30),
         )
     )
@@ -178,14 +181,14 @@ def drone(work, case):
     with rio.open(case / "dem.tif") as dem:
         latitude, longitude = np.linspace(36.10, 36.1006, 20), np.linspace(-112.12, -112.1194, 20)
         ground = np.array([v[0] for v in dem.sample(zip(longitude, latitude, strict=True))])
-    pd.DataFrame(dict(lon=longitude, lat=latitude, hgt=ground.max() + 10.0)).to_csv(
+    pd.DataFrame({"lon": longitude, "lat": latitude, "hgt": ground.max() + 10.0}).to_csv(
         case / "track.csv", index=False, float_format="%.8f"
     )
     (case / "config.ini").write_text(
         config(
             {"navsys": "+proj=longlat +datum=WGS84 +no_defs", "navfunc": "GetNav_DJI"},
-            dict(dt=0.78125e-9, traceSamples=768, body="earth", demBump=False, demInterp=False)
-            | dict(antenna_pattern="half_wave_dipole", swathAngle=20),
+            {"dt": 0.78125e-9, "traceSamples": 768, "body": "earth", "demBump": False, "demInterp": False}
+            | {"antenna_pattern": "half_wave_dipole", "swathAngle": 20},
             (60, 60, 2, 2),
         )
     )

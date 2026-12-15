@@ -1,42 +1,70 @@
 [build-system]
-requires = [
-    "setuptools>=61.0.0",
-    "wheel"
-]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [project]
 name = "simc"
-version = "0.1.1"
-description = "Multi-planet surface clutter simulation"
+version = "2.0.0.dev0"
+description = "Surface clutter simulation for planetary sounding radars"
 readme = "README.md"
-requires-python = ">=3.6"
-license = {file = "LICENSE.txt"}
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE.txt"]
 authors = [
-    {name = "Michael Christoffersen"},
-    {email = "mchristo28@gmail.com"}
+    { name = "Michael Christoffersen", email = "mchristo28@gmail.com" },
+    { name = "Roberto Aguilar" },
+    { name = "James O'Connell" },
 ]
 dependencies = [
-    "pandas",
-    "numpy",
-    "scipy",
-    "Pillow",
-    "rasterio",
-    "pyproj",
+    "affine>=3",
     "h5py",
+    "numpy",
+    "pandas",
+    "pillow",
+    "platformdirs",
+    "pyproj",
+    "rasterio",
+    "requests",
     "scikit-image",
-    "geopandas",
+    "scipy",
     "tqdm",
-    "matplotlib",
-    "requests"
 ]
 
-[tool.setuptools.package-data]
-"simc.crs" = ["*.wkt", "*.wkt2"]
+[project.scripts]
+simc = "simc.cli:main"
 
 [project.urls]
-repository = "https://github.com/lpl-tapir/simc"
+Repository = "https://github.com/oconnellj2/clutter-simulator"
+Upstream = "https://github.com/lpl-tapir/simc"
 
-[project.scripts]
-simc = "simc.main:main"
-simc-fetch-marsis = "simc.fetch.marsis_fetch:main"
+[dependency-groups]
+dev = ["mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-requests", "types-tqdm"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["src/simc/curve.py"]
+
+[tool.ruff.lint]
+select = ["A", "ARG", "B", "C4", "E", "F", "I", "N", "NPY", "PERF", "PL", "PT", "PTH", "RET", "RUF", "S", "SIM", "UP", "W"]
+ignore = ["PLR0913", "PLR0917", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+"scripts/*" = ["ARG001", "S101", "S603", "S607"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["affine", "h5py", "rasterio.*", "scipy.*", "skimage.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "simc.output"
+disallow_untyped_calls = false # scikit-image
+
+[tool.pytest.ini_options]
+addopts = "-m 'not network'"
+markers = ["network: downloads data from the PDS"]
+testpaths = ["tests"]

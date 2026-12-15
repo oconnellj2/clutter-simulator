@@ -1,0 +1,90 @@
+"""Config files, exports and the command line."""
+
+import dataclasses
+
+import h5py
+import numpy as np
+import pytest
+import rasterio
+
+from simc import cli, config
+
+
+def test_every_bundled_config_loads():
+    assert len(config.bundled()) == 15
+    for name in config.bundled():
+        assert config.load(name).radar.tracesamples > 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("body = mars", "body = pluto", "body must be one of"),
+        ("ctStep = 30", "ctStep = 70", "ctDist must be a positive whole multiple"),
+        ("dt = 3.75e-08", "dt = fast", "dt in \\[simParams\\] has an invalid value"),
+        ("traceSamples = 3600\n", "", "Not set: tracesamples"),
+        ("combined = True", "combined = maybe", "combined in \\[outputs\\]"),
+        ("GetNav_FPBgeom", "__import__('os').abort", "navfunc must be one of"),
+        ("[facetParams]", "[other]", "no \\[facetParams\\] section"),
+    ],
+)
+def test_bad_config_is_refused(mars, tmp_path, old, new, message):
+    text = (mars.folder / "config.ini").read_text()
+    assert old in text
+    path = tmp_path / "config.ini"
+    path.write_text(text.replace(old, new, 1))
+    with pytest.raises(config.ConfigError, match=message):
+        config.load(path)
+
+
+def test_processes_do_not_change_the_result(mars, tmp_path):
+    one, two = (mars.run(tmp_path / str(jobs), jobs=jobs) for jobs in (1, 2))
+    for name in ("combined.img", "echomapAdj.png", "firstReturn.csv", "nadir.csv"):
+        assert one(name).read_bytes() == two(name).read_bytes()
+    with rasterio.open(one("echomap.tif")) as a, rasterio.open(two("echomap.tif")) as b:
+        np.testing.assert_allclose(a.read(1), b.read(1), rtol=1e-6)
+
+
+def test_facet_export_holds_the_simulated_facets(moon, tmp_path):
+    """The lunar studies use this file. In the original it only holds zeros."""
+    outputs = config.Outputs(binary=True, exportfacetsarrayh5=True, exportfacetsarray=True)
+    output = moon.run(tmp_path, settings=dataclasses.replace(moon.settings, outputs=outputs))
+    image = np.fromfile(output("combined.img"), "<f4").reshape(5500, -1)
+    with h5py.File(output("out.h5")) as file:
+        power, time = file["facets_pwr"][:], file["facets_twtt"][:]
+        assert power.shape == (60, 12000)
+        np.testing.assert_allclose(np.nansum(power, axis=1), image.sum(axis=0), rtol=1e-5)
+        datum = 2 * 30000 / 299792458 - 2400 * 37.5e-9
+        row = ((np.nanmin(time, axis=1) - datum) / 37.5e-9).astype(int)
+        np.testing.assert_array_equal(row, (image > 0).argmax(axis=0))
+        assert np.nanmin(file["facets_center_lat"][:]) > -45
+        assert 0 <= np.nanmin(file["facets_theta"][:]) < np.nanmax(file["facets_theta"][:]) < 90
+        assert np.nanmax(file["facets_phi"][:]) <= 360
+        table = np.loadtxt(output("fcalc_0.csv"), delimiter=",", skiprows=1)
+        np.testing.assert_allclose(table[:, 1], time[0][np.isfinite(time[0])], rtol=1e-5)
+
+
+def test_echo_map_lies_on_the_terrain(mars, tmp_path):
+    output = mars.run(tmp_path)
+    with rasterio.open(output("echomap.tif")) as image, rasterio.open(mars.terrain) as ground:
+        assert image.crs.to_dict() == ground.crs.to_dict()
+        for side in ("left", "bottom", "right", "top"):
+            assert abs(getattr(image.bounds, side) - getattr(ground.bounds, side)) < 250 * ground.res[0]
+        values = image.read(1)
+        assert (values < 0).any()
+        assert np.isfinite(values).all()
+
+
+def test_command_line(mars, tmp_path, capsys):
+    arguments = [str(mars.folder / "config.ini"), "-n", str(mars.track), "-d", str(mars.terrain)]
+    assert cli.main([*arguments, "-o", str(tmp_path), "-j", "1"]) == 0
+    assert (tmp_path / "s_00168901_geom_combined.png").exists()
+    assert "simc" in (tmp_path / "s_00168901_geom_simLog.txt").read_text()
+    assert cli.main([*arguments[:3], "-o", str(tmp_path)]) == 2
+    assert "Not given: -d or demPath" in capsys.readouterr().err
+
+
+def test_track_outside_of_the_terrain_is_an_error(mars, moon, tmp_path, capsys):
+    arguments = [str(mars.folder / "config.ini"), "-n", str(mars.track), "-d", str(moon.terrain)]
+    assert cli.main([*arguments, "-o", str(tmp_path)]) == 2
+    assert "outside" in capsys.readouterr().err
