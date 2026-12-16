@@ -1,12 +1,29 @@
+# Python
 __pycache__/
 *.egg-info/
-.direnv/
-.venv/
-.mypy_cache/
-.pytest_cache/
-.ruff_cache/
-build/
-dist/
-result
-output/
+/.venv/
+/.mypy_cache/
+/.pytest_cache/
+/.ruff_cache/
+/build/
+/dist/
+
+# Nix and direnv
+/.direnv/
+/result
+/result-*
+
+# Results of simulations
+/output/
+
+# Secrets
+.env
+.env.*
+
+# Personal notes and settings
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
+/.vscode/
+/.idea/
 .DS_Store

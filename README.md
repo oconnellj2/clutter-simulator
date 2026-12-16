@@ -42,7 +42,7 @@ runs use the cache.
 | `make run ID` | Simulate an observation, and compare it with the real radar image |
 | `make simulate CONFIG=… TRACK=… TERRAIN=…` | Simulate your own track and terrain |
 | `make fetch ID` | Only download the inputs. `make fetch moon` gets the terrain of the Moon (531 MB) |
-| `make validate ID` | Compare a SHARAD simulation with the one in NASA's archive |
+| `make validate ID` | Check a simulation: against NASA's own for SHARAD, and against the radar image for the Moon and Alaska |
 | `make cache` | List the downloads. Also `make cache verify`, `clear` and `path`. Set `SIMC_CACHE` to move them |
 
 These radars work, and none of them needs an account:
@@ -51,8 +51,8 @@ These radars work, and none of them needs an account:
 | --- | --- | --- | --- |
 | Mars Reconnaissance Orbiter (MRO) / SHARAD | Mars | `s_01294501` | |
 | Mars Express / MARSIS | Mars | `e_08700` | No overlay, and `make find` does not list it. The ID is the orbit number |
-| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show. Real echoes come up to 370 m later than simulated ones, for an unknown reason |
-| Operation IceBridge (DHC-3 Otter airplane) / ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice |
+| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show. The real ground echo is also spread over several rows |
+| Operation IceBridge (DHC-3 Otter airplane) / ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice. Some recordings do not show the ground |
 
 ## Your own data
 

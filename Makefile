@@ -35,7 +35,7 @@ fetch: ## Only download the inputs: make fetch s_01294501, or make fetch moon
 	$(if $(ID),,$(error Which observation? For example: make fetch s_01294501))
 	@$(RUN) simc fetch $(ID)
 
-validate: ## Compare with NASA's own simulation: make validate s_01294501
+validate: ## Compare with NASA's own simulation or the radar image: make validate s_01294501
 	$(if $(ID),,$(error Which observation? For example: make validate s_01294501))
 	@$(RUN) simc validate $(ID)
 

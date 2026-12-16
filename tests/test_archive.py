@@ -75,6 +75,13 @@ def test_whole_observation_matches_the_archive(observation, capsys):
 
 
 @pytest.mark.network
+@pytest.mark.parametrize("observation", ["LRS_SWH_RV20_20080521041958", "IRARES1B_20160528-233635"])
+def test_simulation_matches_the_radar_image(observation, capsys):
+    status = cli.main(["validate", observation])
+    assert status == 0, capsys.readouterr().out
+
+
+@pytest.mark.network
 def test_kaguya_sees_the_simulated_surface(tmp_path):
     """The strongest echo of a smooth lunar plain has to be where the simulation has the ground."""
     name = "LRS_SWH_RV20_20080620001958"

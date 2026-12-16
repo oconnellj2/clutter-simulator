@@ -23,6 +23,7 @@ from . import __version__, archives, cache, config, output, pipeline, places, se
 from .archives import SHARAD
 from .archives.maps import lola
 from .progress import Progress
+from .result import Result
 from .terrain import TerrainFile
 
 BODY_NAMES = {"mars": "Mars", "moon": "the Moon", "earth": "Earth"}
@@ -123,7 +124,7 @@ def _command_parser() -> argparse.ArgumentParser:
     fetch = commands.add_parser("fetch", help="download the input data of observations, or the lunar terrain")
     fetch.add_argument("what", nargs="+", help="observation IDs, or moon")
 
-    validate = commands.add_parser("validate", help="compare a SHARAD simulation with the one in the PDS")
+    validate = commands.add_parser("validate", help="compare with NASA's simulation or the radar image")
     validate.add_argument("observations", nargs="+", metavar="observation")
     _add_run_options(validate)
 
@@ -157,26 +158,41 @@ def _reach(settings: config.Config) -> float:
 
 
 def _validate(args: argparse.Namespace) -> bool:
-    """Simulate observations and compare them with NASA's simulations.
+    """Simulate observations, and compare them with NASA's simulations or else with the radar images.
 
-    Prints a report for each one. Returns False if any of them does not match.
+    Prints a report for each one. Returns False if any of them does not clearly match.
     """
     passed = True
     for name in args.observations:
-        if archives.archive_of(name) is not SHARAD:
-            raise cache.DataError("NASA only has simulations of SHARAD observations, such as s_00168901")
-        settings = config.load(SHARAD.instrument)
+        archive = archives.archive_of(name)
+        settings = config.load(archive.instrument)
         settings = dataclasses.replace(settings, outputs=config.OutputConfig(binary=True))
-        archived, returns = validation.read_archive(*SHARAD.simulation(name))
-        track = pipeline.read_track(settings, SHARAD.track(name))
-        terrain = TerrainFile.open(SHARAD.terrain(name, _reach(settings), like_archive=True))
-        with Progress(name, len(track), "columns", enabled=args.progress) as bar:
-            result = pipeline.simulate(settings, track, terrain, jobs=args.jobs, bar=bar)
-        nadir, first = result.locations(result.nadir), result.locations(result.first)
-        comparison = validation.compare(result.combined, nadir, first, archived, returns)
+        comparison: validation.Comparison | validation.ImageComparison
+        if archive is SHARAD:
+            archived, returns = validation.read_archive(*SHARAD.simulation(name))
+            terrain = SHARAD.terrain(name, _reach(settings), like_archive=True)
+            result = _in_memory(name, settings, SHARAD.track(name), terrain, args)
+            nadir, first = result.locations(result.nadir), result.locations(result.first)
+            comparison = validation.compare(result.combined, nadir, first, archived, returns)
+        else:
+            measured = archive.radar_image(name)
+            if measured is None:
+                raise cache.DataError(f"simc cannot read the radar images of {archive.radar} to compare with")
+            result = _in_memory(name, settings, *_inputs(name, settings), args)
+            nadir = result.locations(result.nadir)
+            comparison = validation.compare_image(result.combined, nadir, measured, settings.radar)
         print(f"{name}\n{comparison}\n")
         passed &= comparison.passed
     return passed
+
+
+def _in_memory(
+    name: str, settings: config.Config, track: Path, terrain: Path, args: argparse.Namespace
+) -> Result:
+    """Simulate an observation without writing files."""
+    positions = pipeline.read_track(settings, track)
+    with Progress(name, len(positions), "columns", enabled=args.progress) as bar:
+        return pipeline.simulate(settings, positions, TerrainFile.open(terrain), jobs=args.jobs, bar=bar)
 
 
 def _place(args: argparse.Namespace) -> tuple[list[tuple[float, float]], float, str]:
