@@ -72,6 +72,13 @@ def test_bad_config_is_refused(mars, tmp_path, old, new, message):
         config.load(path)
 
 
+def test_colored_echo_map_does_not_need_the_others(mars, tmp_path):
+    settings = dataclasses.replace(mars.settings, outputs=config.OutputConfig(echo_map_colored=True))
+    output = mars.run(tmp_path, settings=settings)
+    assert output("echomapColored.png").exists()
+    assert not output("echomapAdj.png").exists()
+
+
 def test_processes_do_not_change_the_result(mars, tmp_path):
     one, two = (mars.run(tmp_path / str(jobs), jobs=jobs) for jobs in (1, 2))
     for name in ("combined.img", "echomapAdj.png", "firstReturn.csv", "nadir.csv"):

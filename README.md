@@ -21,7 +21,7 @@ The **timing** of the echoes is physical. Their **brightness** is a rough guide,
 roughness, material or radar processing in it. Do not subtract a simulation from a radar image. Blue
 in the overlay is a reason to look closer, not proof of something buried.
 
-## Use it
+## Get started
 
 It runs on Linux and macOS, with `make` and `git`. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
@@ -54,7 +54,7 @@ These radars work, and none of them needs an account:
 | Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show |
 | Operation IceBridge (DHC-3 Otter airplane) / ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice. Some recordings do not show the ground |
 
-## Your own data
+## Use your own data
 
 `CONFIG` is the name of an instrument in [`instruments.toml`](src/instruments.toml), or your own `.toml` file.
 To make one, copy the lines of the closest instrument and change them. That file explains the settings.
@@ -73,17 +73,19 @@ ellipsoid of that coordinate system**, not above a geoid or areoid. Track height
 | `combined.img` | Simulated power, 32-bit floats, one row per time sample |
 | `combined.png` | Image of the simulated power |
 | `combinedAdj.png` | The same with more contrast, the point straight below in cyan and the first return in magenta |
+| `echomap.png` | Where the echoes come from: the ground along the track, seen from above, with the left side at the top |
+| `echomapColored.png` | The same with more contrast. The track is the green line, and the first return is magenta |
 | `nadir.csv`, `firstReturn.csv` | Position, height and time sample of those two points |
 | `simLog.txt` | Settings and warnings of the run |
 
 More are available for your own instrument. Add their names to its `outputs`: `left` and `right` for each side of the track,
-`echomap`, `echomapAdj`, `echomapColored` and `echomapGeoref` for where on the ground the echoes come from, and
-`exportFacetsArrayH5` or `exportFacetsArray` for every single facet.
+`echomapAdj` for the echo map without color, `echomapGeoref` for one that fits on a map, and `exportFacetsArrayH5` or
+`exportFacetsArray` for every single facet.
 
-## Work on the code
+## Contributing
 
-`make setup` installs the pre-commit hook. `make format` fixes the style and reports what it cannot fix, and `make test` runs the
-tests. CI does the same. `make` lists every command.
+`make format` fixes the style and reports what it cannot fix, and `make test` runs the tests. Both install what they need, and
+a git hook that checks the style on every commit. CI does the same. `make` lists every command.
 
 The code in `src/` is installed as the Python package `simc`, which also has a command of that name with more options. See
 `uv run simc run --help`. With [Nix](https://nixos.org), `nix develop` loads the tools, and [direnv](https://direnv.net) does so
@@ -92,7 +94,7 @@ when you enter the folder.
 Each public archive has one file in [`src/archives/`](src/archives/). To add a radar, write another one like them, and add
 its settings to `instruments.toml`. `pipeline.simulate()` returns a result without writing files, for use in other programs.
 
-## History and credits
+## Acknowledgments
 
 - **Simulators**: MultiSim and [simc](https://github.com/lpl-tapir/simc) by Michael Christoffersen, with Roberto Aguilar,
   Brandon S. Tober and the TAPIR lab at the University of Arizona. The first clutter-simulator by James O'Connell. This repository

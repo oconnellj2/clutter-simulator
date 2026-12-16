@@ -72,13 +72,13 @@ class Products:
         across = 2 * config.grid.across_count + 1, positions
         none = 0, positions
         on_ground = ground.shape if ground else (0, 0)
-        mapped = outputs.echo_map or outputs.echo_map_adjusted
+        mapped = outputs.echo_map or outputs.echo_map_adjusted or outputs.echo_map_colored
         return cls(
             left=np.zeros(image),
             right=np.zeros(image),
             center=np.zeros(image if outputs.combined_colored else none),
             echo_map=np.zeros(across if mapped else none),
-            angle_map=np.zeros(across if mapped and outputs.echo_map_colored else none),
+            angle_map=np.zeros(across if outputs.echo_map_colored else none),
             first_map=np.zeros(across if mapped else none, bool),
             first=np.full((3, positions), np.nan),
             nadir=np.full((3, positions), np.nan),
@@ -128,7 +128,7 @@ class Products:
         if outputs.combined_colored:
             central = echoes.look_angle[recorded] <= radar.swath_angle / 2
             self.center[:, i] = np.bincount(row, power * central, samples)
-        if outputs.echo_map or outputs.echo_map_adjusted:
+        if self.echo_map.size:
             across = len(self.echo_map)
             self.echo_map[:, i] = np.bincount(echoes.across, echoes.power * travel_time**4, across)
             self.first_map[echoes.across[sample == sample.min()], i] = True

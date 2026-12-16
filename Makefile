@@ -15,7 +15,7 @@ Makefile: ;
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help simulate $(COMMANDS) setup format test test-archive upgrade
+.PHONY: help simulate $(COMMANDS) format test test-archive upgrade
 
 help: ## Show this list
 	@awk '/^##@/ {printf "\n%s\n", substr($$0, 5)} \
@@ -50,17 +50,18 @@ cache: ## Look after the downloads: make cache list, path, verify or clear
 
 # Left out for the commands above, so that a place like Nix Olympica does not start a build.
 ifeq ($(filter $(firstword $(MAKECMDGOALS)),$(COMMANDS)),)
-setup: ## Install everything, and the pre-commit hook
-	uv sync --locked
-	uv run --locked pre-commit install
+# Checks every commit. It installs itself the first time that someone works on the code in a git repository.
+HOOK := $(if $(wildcard .git/hooks),.git/hooks/pre-commit)
+.git/hooks/pre-commit:
+	-@$(RUN) pre-commit install
 
-format: ## Fix the style, and report what needs a human
+format: $(HOOK) ## Fix the style, and report what needs a human
 	$(RUN) ruff check --fix-only
 	$(RUN) ruff format
 	$(RUN) ruff check
 	$(RUN) mypy
 
-test: ## Run the tests that need no network
+test: $(HOOK) ## Run the tests that need no network
 	$(RUN) pytest
 
 test-archive: ## Test whole observations against the archives of NASA and JAXA

@@ -128,7 +128,7 @@ class ProductWriter:
 
         if outputs.echo_map:
             _save_image(self.path("echomap.png"), _scaled(products.echo_map[:, column]))
-        if outputs.echo_map_adjusted:
+        if outputs.echo_map_adjusted or outputs.echo_map_colored:
             self._save_square_echo_map(products)
         if self.result.ground:
             self._save_ground(products, self.result.ground)
@@ -216,10 +216,11 @@ class ProductWriter:
         first[np.floor(across * squeeze).astype(np.int64), position] = True
         middle = shape[0] // 2
 
-        colored = np.dstack((image, image, image)).astype(np.uint8)
-        colored[first] = FIRST_RETURN
-        colored[middle] = NADIR
-        Image.fromarray(colored).save(self.path("echomapAdj.png"))
+        if self.config.outputs.echo_map_adjusted:
+            colored = np.dstack((image, image, image)).astype(np.uint8)
+            colored[first] = FIRST_RETURN
+            colored[middle] = NADIR
+            Image.fromarray(colored).save(self.path("echomapAdj.png"))
 
         if self.config.outputs.echo_map_colored:
             angles = _resized(products.angle_map[:, column], shape)

@@ -51,7 +51,8 @@ def cached(mars, tmp_path, monkeypatch):
 def test_run_makes_a_folder_for_the_observation(tmp_path, capsys):
     assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1"]) == 0
     names = {path.name for path in (tmp_path / "out" / ID).iterdir()}
-    assert {"combined.img", "combinedAdj.png", "nadir.csv", "firstReturn.csv"} <= names
+    assert {"combined.img", "combinedAdj.png", "echomap.png", "echomapColored.png"} <= names
+    assert {"nadir.csv", "firstReturn.csv"} <= names
     assert "overlay.png" in names
     assert capsys.readouterr().out == f"Done. Look at {tmp_path / 'out' / ID / 'overlay.png'} first\n"
 

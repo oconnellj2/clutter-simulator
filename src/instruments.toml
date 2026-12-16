@@ -8,8 +8,8 @@
 #              demInterp is false for steps, "cells" for straight lines between pixels, or true for a
 #              cubic surface. swathAngle is the part to color as the center, in degrees.
 # facetParams  at is along the track and ct across it, in meters
-# outputs      without this line: showNadir, showFret, combinedAdj, binary, nadir, fret. Others are combined,
-#              combinedColored, left, right, echomap, echomapAdj, echomapColored and echomapGeoref
+# outputs      without this line: showNadir, showFret, combinedAdj, binary, echomap, echomapColored, nadir,
+#              fret. Others are combined, combinedColored, left, right, echomapAdj and echomapGeoref
 
 # Arizona Radio-Echo Sounder over Alaska. The public images end after 2000 samples, or 3 km.
 [ares]
