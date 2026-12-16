@@ -44,7 +44,8 @@ def read_track(path: Path, _navsys: str) -> Positions:
     delay, which fits the surface echoes of the files tested. The number of rows follows from the same rule,
     so it is checked here. Broken records have no altitude, and get positions in between their neighbors.
 
-    The strongest echoes come about 5 rows (200 m) later than the simulated ground. The cause is unknown.
+    The strongest echoes come up to 8 rows (370 m) later than the simulated ground, and 3 rows in the median of
+    15 random tracks. The difference is constant along most tracks, and its cause is unknown.
     """
     records = np.fromfile(path, RECORD, count=image_columns(path))
     longitude = records["longitude"].astype(np.float64)

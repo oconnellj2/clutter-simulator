@@ -51,7 +51,7 @@ These radars work, and none of them needs an account:
 | --- | --- | --- | --- |
 | Mars Reconnaissance Orbiter (MRO) / SHARAD | Mars | `s_01294501` | |
 | Mars Express / MARSIS | Mars | `e_08700` | No overlay, and `make find` does not list it. The ID is the orbit number |
-| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show |
+| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show. Real echoes come up to 370 m later than simulated ones, for an unknown reason |
 | Operation IceBridge (DHC-3 Otter airplane) / ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice |
 
 ## Your own data
