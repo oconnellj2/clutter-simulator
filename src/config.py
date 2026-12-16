@@ -193,10 +193,7 @@ class Config:
 
 
 # What to write if a .toml file does not say.
-STANDARD_OUTPUTS = (
-    *("showNadir", "showFret", "combined", "combinedAdj", "left", "right", "binary"),
-    *("echomap", "echomapAdj", "nadir", "fret"),
-)
+STANDARD_OUTPUTS = ("showNadir", "showFret", "combinedAdj", "binary", "nadir", "fret")
 
 # Settings of simc 1 that have no effect.
 RETIRED = {"centerplane", "red"}

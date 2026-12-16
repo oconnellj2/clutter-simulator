@@ -89,7 +89,7 @@
             ''
               cp -r ${./.}/. . && chmod -R u+w .
               export HOME=$TMPDIR
-              make check RUN=
+              make test RUN=
               touch $out
             '';
       });

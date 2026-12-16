@@ -8,18 +8,35 @@
 #              demInterp is false for steps, "cells" for straight lines between pixels, or true for a
 #              cubic surface. swathAngle is the part to color as the center, in degrees.
 # facetParams  at is along the track and ct across it, in meters
-# outputs      without this line: showNadir, showFret, combined, combinedAdj, left, right,
-#              binary, echomap, echomapAdj, nadir, fret
+# outputs      without this line: showNadir, showFret, combinedAdj, binary, nadir, fret. Others are combined,
+#              combinedColored, left, right, echomap, echomapAdj, echomapColored and echomapGeoref
 
 # Arizona Radio-Echo Sounder over Alaska. The public images end after 2000 samples, or 3 km.
 [ares]
 navigation = { navsys = "+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs", navfunc = "GetNav_DJI" }
 simParams = { body = "earth", dt = 10e-9, traceSamples = 2000, demBump = true, demInterp = "cells" }
 facetParams = { atDist = 3000, ctDist = 3000, atStep = 30, ctStep = 30 }
-outputs = [
-    "showNadir", "showFret", "combinedAdj", "combined", "left", "right", "binary", "echomap", "echomapAdj",
-    "nadir", "fret",
-]
+
+# Lunar Radar Sounder on Kaguya, high resolution images of JAXA. A sample is 2048 points at 6.25 MHz of a pulse
+# that sweeps 10 kHz per microsecond.
+[kaguya]
+navigation = { navsys = "+proj=longlat +R=1737400 +no_defs", navfunc = "kaguya" }
+simParams = { body = "moon", dt = 3.0517578125e-07, traceSamples = 1400, demBump = true, demInterp = "cells" }
+facetParams = { atDist = 400, ctDist = 45000, atStep = 200, ctStep = 50 }
+
+# MARSIS on Mars Express
+[marsis]
+navigation = { navsys = "+proj=geocent +a=3396190 +no_defs", navfunc = "GetNav_MARSIS" }
+simParams = { body = "mars", dt = 7.142857142857143e-07, traceSamples = 512, demBump = true, demInterp = true }
+facetParams = { atDist = 8000, ctDist = 200000, atStep = 1000, ctStep = 500 }
+
+# SHARAD with MOLA terrain, close to the settings of the PDS archive
+[sharad_fpb]
+navigation = { navsys = "+proj=longlat +a=3396190 +no_defs", navfunc = "GetNav_FPBgeom" }
+simParams = { body = "mars", dt = 37.5e-9, traceSamples = 3600, demBump = true, demInterp = "cells", swathAngle = 6 }
+facetParams = { atDist = 400, ctDist = 45000, atStep = 200, ctStep = 30 }
+
+# The instruments above are the ones that `make run` uses. Those below are for your own files.
 
 # 500 km above Earth
 [arise]
@@ -53,23 +70,6 @@ outputs = [
     "showNadir", "showFret", "combinedAdj", "combined", "combinedColored", "left", "right", "binary",
     "echomap", "echomapAdj", "echomapColored", "nadir", "fret",
 ]
-
-# Lunar Radar Sounder on Kaguya, high resolution images of JAXA. A sample is 2048 points at 6.25 MHz of a pulse
-# that sweeps 10 kHz per microsecond.
-[kaguya]
-navigation = { navsys = "+proj=longlat +R=1737400 +no_defs", navfunc = "kaguya" }
-simParams = { body = "moon", dt = 3.0517578125e-07, traceSamples = 1400, demBump = true, demInterp = "cells" }
-facetParams = { atDist = 400, ctDist = 45000, atStep = 200, ctStep = 50 }
-outputs = [
-    "showNadir", "showFret", "combinedAdj", "combined", "left", "right", "binary", "echomap", "echomapAdj",
-    "nadir", "fret",
-]
-
-# MARSIS on Mars Express
-[marsis]
-navigation = { navsys = "+proj=geocent +a=3396190 +no_defs", navfunc = "GetNav_MARSIS" }
-simParams = { body = "mars", dt = 7.142857142857143e-07, traceSamples = 512, demBump = true, demInterp = true }
-facetParams = { atDist = 8000, ctDist = 200000, atStep = 1000, ctStep = 500 }
 
 # 50 km above Ceres
 [matisse_ceres]
@@ -110,16 +110,6 @@ facetParams = { atDist = 400, ctDist = 30000, atStep = 40, ctStep = 5 }
 outputs = [
     "showNadir", "showFret", "combinedAdj", "combined", "left", "right", "binary", "echomap",
     "echomapAdj", "echomapGeoref", "nadir", "fret",
-]
-
-# SHARAD with MOLA terrain, close to the settings of the PDS archive
-[sharad_fpb]
-navigation = { navsys = "+proj=longlat +a=3396190 +no_defs", navfunc = "GetNav_FPBgeom" }
-simParams = { body = "mars", dt = 37.5e-9, traceSamples = 3600, demBump = true, demInterp = "cells", swathAngle = 6 }
-facetParams = { atDist = 400, ctDist = 45000, atStep = 200, ctStep = 30 }
-outputs = [
-    "showNadir", "showFret", "combinedAdj", "combined", "combinedColored", "left", "right", "binary",
-    "echomap", "echomapAdj", "echomapColored", "echomapGeoref", "nadir", "fret",
 ]
 
 # SHARAD with terrain from HRSC images

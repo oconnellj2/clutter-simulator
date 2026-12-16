@@ -47,9 +47,9 @@ jobs:
         with:
           use-flakehub: false
           diagnostic-endpoint: ''
-      - run: make nix
+      - run: nix flake check --print-build-logs
       - run: nix run . -- --version
-      - run: nix develop -c make lint
+      - run: nix develop -c make format
 
   # Whole observations against the simulations in NASA's Planetary Data System.
   archive:

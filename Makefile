@@ -15,7 +15,7 @@ Makefile: ;
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help find simulate $(COMMANDS) setup check lint format test test-archive fixtures upgrade nix
+.PHONY: help simulate $(COMMANDS) setup format test test-archive upgrade
 
 help: ## Show this list
 	@awk '/^##@/ {printf "\n%s\n", substr($$0, 5)} \
@@ -50,20 +50,15 @@ cache: ## Look after the downloads: make cache list, path, verify or clear
 
 # Left out for the commands above, so that a place like Nix Olympica does not start a build.
 ifeq ($(filter $(firstword $(MAKECMDGOALS)),$(COMMANDS)),)
-setup: ## Install everything, and the pre-commit hooks
+setup: ## Install everything, and the pre-commit hook
 	uv sync --locked
 	uv run --locked pre-commit install
 
-check: lint test ## Lint and test
-
-lint: ## Check style and types
-	$(RUN) ruff check
-	$(RUN) ruff format --check
-	$(RUN) mypy
-
-format: ## Fix style
-	$(RUN) ruff check --fix
+format: ## Fix the style, and report what needs a human
+	$(RUN) ruff check --fix-only
 	$(RUN) ruff format
+	$(RUN) ruff check
+	$(RUN) mypy
 
 test: ## Run the tests that need no network
 	$(RUN) pytest
@@ -71,15 +66,9 @@ test: ## Run the tests that need no network
 test-archive: ## Test whole observations against the archives of NASA and JAXA
 	$(RUN) pytest -m network
 
-fixtures: ## Rebuild the test data with the original simc
-	uv run tests/make_fixtures.py
-
 upgrade: ## Update all packages to their latest versions
 	uv lock --upgrade
 	uv sync
 	if command -v nix; then nix flake update; fi
-
-nix: ## Build and check everything in Nix
-	nix flake check --print-build-logs
 
 endif

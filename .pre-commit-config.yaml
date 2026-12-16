@@ -17,11 +17,5 @@ repos:
         name: make format
         entry: make format
         language: system
-        types_or: [python, pyi]
-        pass_filenames: false
-      - id: lint
-        name: make lint
-        entry: make lint
-        language: system
         files: \.py$|^(pyproject\.toml|uv\.lock)$
         pass_filenames: false

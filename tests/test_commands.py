@@ -51,7 +51,7 @@ def cached(mars, tmp_path, monkeypatch):
 def test_run_makes_a_folder_for_the_observation(tmp_path, capsys):
     assert cli.main(["run", ID, "-o", str(tmp_path / "out"), "-j", "1"]) == 0
     names = {path.name for path in (tmp_path / "out" / ID).iterdir()}
-    assert {"combined.img", "combinedAdj.png", "echomap.tif", "nadir.csv", "firstReturn.csv"} <= names
+    assert {"combined.img", "combinedAdj.png", "nadir.csv", "firstReturn.csv"} <= names
     assert "overlay.png" in names
     assert capsys.readouterr().out == f"Done. Look at {tmp_path / 'out' / ID / 'overlay.png'} first\n"
 
@@ -95,7 +95,7 @@ def test_cache_commands(cached, capsys):
     assert list(cached.iterdir()) == []
 
 
-@pytest.mark.parametrize("command", [["run", "s_1"], ["fetch", "mars"], ["validate", "e_08700"]])
+@pytest.mark.parametrize("command", [["run", "s_1"], ["fetch", "mars"], ["validate", "e_99999"]])
 def test_unusable_observation_is_an_error(command, capsys):
     assert cli.main(command) == 2
     assert capsys.readouterr().err.startswith("Error: ")
