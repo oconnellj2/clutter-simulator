@@ -26,6 +26,7 @@ EXPLAINED_FROM, EXPLAINED_AT = 2.0, 5.0  # decibels above level ground
 SHARAD_SAMPLE = 37.5e-9  # seconds
 SURFACE_ROWS = 8  # around the echo from straight below that count as the surface
 ROWS_ABOVE, ROWS_BELOW = 60, 450  # to show around the surface
+BLUR = 56e-9  # seconds. More would hide the thin echoes of slopes to the side
 
 
 def _decibels(power: Floats) -> Floats:
@@ -81,7 +82,7 @@ def explained(simulated: Floats, nadir: Floats, height: Floats, radius: Floats, 
     Compares the simulation with level ground. The factor between the two is the median of their ratio
     near the surface, because most ground is nearly level.
     """
-    blur = (max(1.0, 225e-9 / radar.sample_time), 2)
+    blur = (max(1.0, BLUR / radar.sample_time), 2)
     power = scipy.ndimage.gaussian_filter(simulated, blur)
     level = scipy.ndimage.gaussian_filter(level_ground(len(simulated), nadir, height, radius, radar), blur)
     both = (simulated > 0) & (level > 0)
