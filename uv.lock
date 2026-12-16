@@ -848,6 +848,7 @@ dependencies = [
     { name = "rasterio" },
     { name = "requests" },
     { name = "scipy" },
+    { name = "spiceypy" },
 ]
 
 [package.dev-dependencies]
@@ -872,6 +873,7 @@ requires-dist = [
     { name = "rasterio", specifier = ">=1.4.2" },
     { name = "requests", specifier = ">=2.32.4" },
     { name = "scipy", specifier = ">=1.14.1" },
+    { name = "spiceypy", specifier = ">=8" },
 ]
 
 [package.metadata.requires-dev]
@@ -882,6 +884,28 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "types-requests" },
+]
+
+[[package]]
+name = "spiceypy"
+version = "8.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a5/aa/cfbdafd8ae651e926f57f11d81805cae11bf08efe5481401fe5b9e14f480/spiceypy-8.4.0.tar.gz", hash = "sha256:bedc5ae8296094451a1ec23cefde543442dc2c086b41b9c1dbd9c07b789833e4", size = 677383, upload-time = "2026-11-11T19:07:09.936Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/95/ff/c12460c3cd646ef419501631a970a468a2754ba4df599ffaca6d8c9a9ecc/spiceypy-8.4.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:539ec1d4c30be09faeef540d50f4b0b67ebcbad45499a6aa496841a0271bdaca", size = 2078304, upload-time = "2026-11-11T19:06:40.838Z" },
+    { url = "https://files.pythonhosted.org/packages/42/e1/683938bc2e43163c274e5155a6b9728ab67558e6d4148d37289854c3d841/spiceypy-8.4.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:ed1469fbfaa45d7d5b4182bcc1b382c9ee6f3e3e54b08b76b6c75c529387feb8", size = 1849900, upload-time = "2026-11-11T19:06:42.832Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/c4/f8bc63fa39dd71f53475e21e5fc8d4be44070bab8809b6af0f881811b1a8/spiceypy-8.4.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:717b6dad97c770cf0d628cf9562f5ad9111a66cbf362bb49938cba7c523e7b5c", size = 2270359, upload-time = "2026-11-11T19:06:44.745Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/a6/f18a84c273213d30b24d4667e3ab0e81b97bfb15ef08674d25bfca1a44f8/spiceypy-8.4.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:af4e85d0e55bb3fc0be92e6f68b8a60ee26ca6b8efdd126272fbbbc929c2341a", size = 2326160, upload-time = "2026-11-11T19:06:47.113Z" },
+    { url = "https://files.pythonhosted.org/packages/48/39/6e6e49f55bb2009b7f13558c4bafcaa4a51a02092c3043302966a9d7f99c/spiceypy-8.4.0-cp313-cp313-win_amd64.whl", hash = "sha256:f5426d933a51a84e65985c694b8028c552a986f91da224f3633e81ec6d7b399c", size = 1946861, upload-time = "2026-11-11T19:06:49.081Z" },
+    { url = "https://files.pythonhosted.org/packages/38/31/53542fcc5e333816b0d971d886ce3f4b3445d950dcec32dcb4bb88d7644f/spiceypy-8.4.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:d35e970f8bd49e09dfa8e71f4c4e54d958e5757927aecfbb993bc7c02be6ddc7", size = 2076998, upload-time = "2026-11-11T19:06:51.081Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/74/719ad4cfba72ab1e9b6a2a74b68684a986cd160200e99433dc8f95cecbc2/spiceypy-8.4.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:5adff3c3618fbd4a427ba838eaf7599b4f5062bbfe3672e5f62780f3abeac676", size = 1852410, upload-time = "2026-11-11T19:06:52.706Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/72/10e73f48a9c7d25a126be636faefa363abea0538c8d21c0124d23dd028fb/spiceypy-8.4.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1362e8d97324b301a6036e58314c220e699239924f20dd5c8458c184845907ba", size = 2269667, upload-time = "2026-11-11T19:06:54.504Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/a9/f7e46147cd318442a617cd5503ffc12abf57c96521f1ca529621602d2ab2/spiceypy-8.4.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a1149c03e61bbde0f51838cd2dc4cbd81cfec6b2c9b66eccc337b59ae6054d2d", size = 2329268, upload-time = "2026-11-11T19:06:56.267Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/97/67c3163a3b0650ebe1747c3e3e6e30715edee22110ea3f23615a311fe756/spiceypy-8.4.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl", hash = "sha256:544c2937e84bdf68b7b49d815b1d03d26e4f541dcc911d09646a1625af31a0ee", size = 1081854, upload-time = "2026-11-11T19:06:57.867Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/15/583fa60f40aad31aeb32e219d7f637f78fd23baa11354b8995a62b76f3e5/spiceypy-8.4.0-cp314-cp314-win_amd64.whl", hash = "sha256:eb8d403b66cb68a6dcca3d330af5d1a2334b5418ab22bb241e832d468d2f5f28", size = 2004671, upload-time = "2026-11-11T19:06:59.515Z" },
 ]
 
 [[package]]

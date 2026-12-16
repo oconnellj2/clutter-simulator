@@ -8,17 +8,26 @@ import numpy as np
 import pandas as pd
 
 from ..cache import fetch
-from ..positions import C, Floats, Positions, to_xyz
+from ..positions import C, Floats, Positions
+from . import spice
 from .archive import Archive
 from .maps import lola
 
 IMAGES = "https://data.darts.isas.jaxa.jp/pub/pds3/sln-l-lrs-5-sndr-ss-high-v2.0"
-MOON = "+proj=longlat +R=1737400 +no_defs"
+# The orbit, the planets, leap seconds, and how the Moon turns. LOLA uses the same definition of longitude.
+KERNELS = (
+    "spk/SEL_M_071020_090610_SGMH_02.BSP",
+    "spk/de421.bsp",
+    "lsk/naif0009.tls",
+    "pck/moon_pa_de421_1900-2050.bpc",
+    "fk/moon_080317.tf",
+)
+SPICE = "https://data.darts.isas.jaxa.jp/pub/pds3/sln-l-spice-6-v1.0/slnsp_1000/data"
 RECORD = np.dtype(
     {
-        "names": ["delay", "latitude", "longitude", "altitude"],
-        "formats": ["<f4"] * 4,
-        "offsets": [23, 29, 33, 37],
+        "names": ["time", "delay", "altitude"],
+        "formats": ["S23", "<f4", "<f4"],
+        "offsets": [0, 23, 37],
         "itemsize": 41,
     }
 )
@@ -38,17 +47,18 @@ def image_columns(path: Path) -> int:
 
 
 def read_track(path: Path, _navsys: str) -> Positions:
-    """Read a track from a radar image of Kaguya, the Japanese lunar orbiter.
+    """Read the times in a radar image of Kaguya, the Japanese lunar orbiter, and look up the positions.
 
-    The label does not say at which height the image starts. It is the highest altitude minus the shortest
-    delay, which fits the surface echoes of the files tested. The number of rows follows from the same rule,
-    so it is checked here. Broken records have no altitude, and get positions in between their neighbors.
+    The image has positions too. Their heights are up to 250 m off, and some places up to 8 km, so they come
+    from the orbit in JAXA's SPICE kernels instead. With it, the real ground echo is at most 2 rows late on
+    23 random tracks.
 
-    The real ground echo is spread over several rows. On average over a track, its peak is within 4 rows
-    (180 m) of the simulated ground, in 24 random tracks.
+    The heights in the image still tell which row stands for which delay. The label does not say at which
+    height the image starts. It is the highest altitude minus the shortest delay. The number of rows follows
+    from the same rule, so it is checked here. Broken records have no altitude, and get one in between their
+    neighbors.
     """
     records = np.fromfile(path, RECORD, count=image_columns(path))
-    longitude = records["longitude"].astype(np.float64)
     altitude, delay = records["altitude"] * 1000.0, records["delay"] * 1e-6 * C / 2
     good = (altitude > 0) & (delay > 1)
     if not good.any():
@@ -60,13 +70,9 @@ def read_track(path: Path, _navsys: str) -> Positions:
         raise ValueError(f"{path} has {rows:.0f} rows instead of {expected:.0f}, so its heights are unknown")
     column = np.arange(len(records))
     altitude = np.interp(column, column[good], altitude[good])
-    position = to_xyz(
-        MOON,
-        np.interp(column, column[good], np.unwrap(longitude[good], period=360)),
-        np.interp(column, column[good], records["latitude"][good]),
-        altitude,
-    )
-    return Positions(position, 2 * (altitude - start) / C)
+    kernels = [fetch(f"{SPICE}/{name}", "kaguya") for name in KERNELS]
+    times = np.char.strip(np.char.decode(records["time"], "ascii", "replace"))
+    return Positions(spice.positions(kernels, "-131", "MOON", "MOON_ME", times), 2 * (altitude - start) / C)
 
 
 class Kaguya(Archive):

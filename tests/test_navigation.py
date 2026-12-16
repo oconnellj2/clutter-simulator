@@ -33,7 +33,6 @@ def kaguya_file(folder, altitude, delay, extra_rows=0):
     """Write an image and a label like those of JAXA, with altitudes in km and delays in microseconds."""
     records = np.zeros(len(altitude), kaguya.RECORD)
     records["altitude"], records["delay"] = altitude, delay
-    records["latitude"], records["longitude"] = np.linspace(0, 1, len(altitude)), 359.9
     good = records["altitude"] > 0
     heights = records["altitude"][good] - records["delay"][good] * C / 2e9
     start = records["altitude"][good].max() - records["delay"][good].min() * C / 2e9
@@ -43,12 +42,15 @@ def kaguya_file(folder, altitude, delay, extra_rows=0):
     return folder / "track.img"
 
 
-def test_kaguya_keeps_heights_on_the_same_row(tmp_path):
+def test_kaguya_keeps_heights_on_the_same_row(tmp_path, monkeypatch):
     """The delay changes on the way, and one record is broken."""
     path = kaguya_file(tmp_path, [100, 101, 0, 103, 104], [600, 600, 0, 640, 640])
+    orbit = np.arange(15.0).reshape(5, 3)
+    monkeypatch.setattr(kaguya, "fetch", lambda *_: tmp_path)
+    monkeypatch.setattr(kaguya.spice, "positions", lambda *_: orbit)
     result = navigation.read("kaguya", path, "")
-    altitude = np.linalg.norm(result.xyz, axis=1) - 1737400
-    np.testing.assert_allclose(altitude, [100000, 101000, 102000, 103000, 104000], atol=0.1)
+    np.testing.assert_array_equal(result.xyz, orbit)
+    altitude = np.array([100000, 101000, 102000, 103000, 104000])
     start = altitude - result.datum * C / 2
     np.testing.assert_allclose(start, 104000 - 600e-6 * C / 2, atol=0.1)
 

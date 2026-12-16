@@ -10,7 +10,10 @@
 - Flights over Alaska with the ARES radar, without an Earthdata login
 - Simulations run on all CPU cores, about five times as fast and with less memory
 - `make run ID` downloads, checks and caches its data from NASA's Planetary Data System (PDS)
-- `make validate ID` compares a simulation with the one in the PDS, or with the radar image for the Moon and Alaska
+- `make validate ID` compares a simulation with the one in the PDS, or with the radar image for the other radars
+- MARSIS has an overlay, with the delay of the ionosphere removed
+- Positions of Kaguya come from JAXA's SPICE kernels, because those in its images are off
+- Fewer pictures by default. The others are a setting
 - 15 config files became `instruments.toml`. Old `.ini` files still work
 - Added tests against the original simc and the PDS, CI, pre-commit hooks, uv, make, Nix and direnv
 - Echoes after the recorded time no longer appear at the top of the image

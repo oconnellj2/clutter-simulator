@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from simc import cache as simc_cache
-from simc.archives import archive_of, maps
+from simc.archives import archive_of, maps, marsis
 
 
 @pytest.fixture
@@ -135,5 +135,11 @@ def test_kaguya_radar_image_is_power(tmp_path, monkeypatch):
     np.testing.assert_allclose(10 * np.log10(image), [[115.3, 0], [0, 115.3]], atol=1e-9)
 
 
-def test_marsis_has_no_radar_image():
-    assert archive_of("e_08700").radar_image("e_08700") is None
+def test_marsis_with_one_frequency_has_no_radar_image(tmp_path, monkeypatch):
+    """Without a second frequency nothing tells how late the ionosphere makes the echoes."""
+    monkeypatch.setenv("SIMC_CACHE", str(tmp_path))
+    records = np.zeros(3, marsis.IMAGE_RECORD)
+    records["frequency"] = 4e6
+    cached("marsis", "r_08700_ss3_trk_cmp_m.dat", records.tobytes())
+    with pytest.raises(simc_cache.DataError, match="only one frequency"):
+        archive_of("e_08700").radar_image("e_08700")

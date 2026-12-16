@@ -42,7 +42,7 @@ runs use the cache.
 | `make run ID` | Simulate an observation, and compare it with the real radar image |
 | `make simulate CONFIG=… TRACK=… TERRAIN=…` | Simulate your own track and terrain |
 | `make fetch ID` | Only download the inputs. `make fetch moon` gets the terrain of the Moon (531 MB) |
-| `make validate ID` | Check a simulation: against NASA's own for SHARAD, and against the radar image for the Moon and Alaska |
+| `make validate ID` | Check a simulation: against NASA's own for SHARAD, and against the radar image for the others |
 | `make cache` | List the downloads. Also `make cache verify`, `clear` and `path`. Set `SIMC_CACHE` to move them |
 
 These radars work, and none of them needs an account:
@@ -50,8 +50,8 @@ These radars work, and none of them needs an account:
 | Mission / radar | Where | Example | Good to know |
 | --- | --- | --- | --- |
 | Mars Reconnaissance Orbiter (MRO) / SHARAD | Mars | `s_01294501` | |
-| Mars Express / MARSIS | Mars | `e_08700` | No overlay, and `make find` does not list it. The ID is the orbit number |
-| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show. The real ground echo is also spread over several rows |
+| Mars Express / MARSIS | Mars | `e_08700` | `make find` does not list it. The ID is the orbit number. Sunlight on the upper atmosphere delays the echoes, which is corrected with an estimate from the radar's two frequencies |
+| Kaguya (SELENE) / LRS | Moon | `LRS_SWH_RV20_20080620001958` | Not focused along the track, so echoes have long tails that the simulation does not show |
 | Operation IceBridge (DHC-3 Otter airplane) / ARES | Alaska | `IRARES1B_20160525-210510` | The overlay uses NASA's preview, with half the resolution. The band right below the surface is mostly the outgoing pulse, not ice. Some recordings do not show the ground |
 
 ## Your own data
@@ -71,16 +71,19 @@ ellipsoid of that coordinate system**, not above a geoid or areoid. Track height
 | --- | --- |
 | `overlay.png` | The real radar image. Orange where the surface explains the echoes, blue where it does not |
 | `combined.img` | Simulated power, 32-bit floats, one row per time sample |
-| `combined.png`, `left.png`, `right.png` | Images of the power, in total and from each side of the track |
-| `combinedAdj.png` | With more contrast, the point straight below in cyan and the first return in magenta |
-| `echomap.png`, `echomapAdj.png`, `echomap.tif` | Where on the ground the echoes come from |
+| `combined.png` | Image of the simulated power |
+| `combinedAdj.png` | The same with more contrast, the point straight below in cyan and the first return in magenta |
 | `nadir.csv`, `firstReturn.csv` | Position, height and time sample of those two points |
-| `out.h5`, `fcalc_*.csv` | Range, angles and power of every facet, if `outputs` has `exportFacetsArrayH5` or `exportFacetsArray` |
 | `simLog.txt` | Settings and warnings of the run |
+
+More are available for your own instrument. Add their names to its `outputs`: `left` and `right` for each side of the track,
+`echomap`, `echomapAdj`, `echomapColored` and `echomapGeoref` for where on the ground the echoes come from, and
+`exportFacetsArrayH5` or `exportFacetsArray` for every single facet.
 
 ## Work on the code
 
-`make setup` installs the pre-commit hooks, and `make check` runs the same checks as CI. `make` lists every command.
+`make setup` installs the pre-commit hook. `make format` fixes the style and reports what it cannot fix, and `make test` runs the
+tests. CI does the same. `make` lists every command.
 
 The code in `src/` is installed as the Python package `simc`, which also has a command of that name with more options. See
 `uv run simc run --help`. With [Nix](https://nixos.org), `nix develop` loads the tools, and [direnv](https://direnv.net) does so

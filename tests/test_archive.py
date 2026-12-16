@@ -75,7 +75,9 @@ def test_whole_observation_matches_the_archive(observation, capsys):
 
 
 @pytest.mark.network
-@pytest.mark.parametrize("observation", ["LRS_SWH_RV20_20080521041958", "IRARES1B_20160528-233635"])
+@pytest.mark.parametrize(
+    "observation", ["LRS_SWH_RV20_20080521041958", "IRARES1B_20160528-233635", "e_14354"]
+)
 def test_simulation_matches_the_radar_image(observation, capsys):
     status = cli.main(["validate", observation])
     assert status == 0, capsys.readouterr().out

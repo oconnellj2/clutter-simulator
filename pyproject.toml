@@ -39,6 +39,7 @@ dependencies = [
     "rasterio>=1.4.2",
     "requests>=2.32.4",
     "scipy>=1.14.1",
+    "spiceypy>=8",
 ]
 
 [tool.setuptools]
