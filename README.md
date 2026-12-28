@@ -110,6 +110,6 @@ its settings to `instruments.toml`. `pipeline.simulate()` returns a result witho
   Profiles](https://doi.org/10.5067/X2H7MP5DBTYP), NASA NSIDC DAAC. Terrain: Porter et al. (2023),
   [ArcticDEM Mosaics, Version 4.1](https://doi.org/10.7910/DVN/3VDC4W), Polar Geospatial Center.
 
-If you use simc in a paper, cite the original: [10.5281/zenodo.10595006](https://zenodo.org/doi/10.5281/zenodo.10595006).
+If you use this in a paper, cite the archived simulations: [10.17189/nbdh-2k53](https://doi.org/10.17189/nbdh-2k53).
 
 MIT license. See [LICENSE.txt](LICENSE.txt).
