@@ -42,8 +42,9 @@ def test_colors_show_what_the_surface_explains(level, tmp_path):
     top = 100 - overlay.ROWS_ABOVE
     red, _, blue = image[300 + 5 - top, 60]
     assert red > blue + 50
-    red, _, blue = image[450 + 5 - top, 60]
-    assert blue >= red
+    echo = image[450 + 5 - top, 60]
+    assert echo.min() > 100
+    assert np.ptp(echo) < 15
 
 
 def test_track_without_terrain_is_refused(level, tmp_path):
