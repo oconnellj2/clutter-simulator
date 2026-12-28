@@ -3,7 +3,7 @@
 ## December 2026
 
 - Merged simc into this repository and rebuilt it on current libraries
-- `overlay.png` shows which echoes in the real radar image the surface explains
+- `overlay.png` shows the real radargram in gray, with the echoes that the surface explains in orange
 - `make find` finds observations of Mars, the Moon and Alaska by place name, coordinates and date
 - Every observation gets its own folder in `output/`, and its picture opens at the end
 - Lunar radar images of Kaguya, from JAXA's archive

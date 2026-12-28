@@ -2,9 +2,9 @@
 
 Level ground also returns a faint glow long after the first echo, so a simulated echo alone explains nothing.
 What counts is ground that should be brighter than level ground would be at the same time, such as a crater
-wall that faces the radar. The surface itself and those echoes are drawn in orange, and all others in blue.
+wall that faces the radar. The surface itself and those echoes are drawn in orange, and all others stay gray.
 
-Blue does not prove that an echo comes from below the ground. The simulation knows no boulders or roughness,
+Gray does not prove that an echo comes from below the ground. The simulation knows no boulders or roughness,
 and misses everything that the terrain file is too coarse to show.
 """
 
@@ -119,7 +119,7 @@ def save(
     """Write the radar image, colored by what the surface explains.
 
     Both images hold power, with one row for each sample. Brightness comes only from the radar image, and
-    color only from the simulation. Columns without terrain below stay blue.
+    color only from the simulation. Columns without terrain below stay gray.
     """
     rows = min(len(measured), len(simulated))
     known = np.isfinite(nadir)
@@ -135,6 +135,6 @@ def save(
     noise, strongest = np.percentile(echo, [30, 99.8])
     light = np.clip((echo - noise - 1) / max(strongest - noise - 1, 1), 0, 1)[..., None] ** 0.8
     orange = np.clip([1.25, 0.95, 0.55] * light ** [0.75, 1.5, 3.0], 0, 1)
-    blue = np.clip([1.0, 1.08, 1.25] * light ** [1.55, 1.0, 0.72], 0, 1)
-    color = BACKGROUND + (1 - BACKGROUND) * (rating * orange + (1 - rating) * blue)
+    gray = [0.95, 0.97, 1.0] * light**1.25  # darker, so that orange stands out
+    color = BACKGROUND + (1 - BACKGROUND) * (rating * orange + (1 - rating) * gray)
     Image.fromarray((color * 255).astype(np.uint8)).save(path)
